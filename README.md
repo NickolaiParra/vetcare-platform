@@ -41,39 +41,6 @@ vetcare-platform/
 └── .env.example           Environment variables template
 ```
 
-Each backend app follows the same layers: `views.py` (endpoints) → `serializers.py` (input/output DTOs) → `services.py` (business logic) → `models.py`. Views must not contain business logic; put it in `services.py`.
-
-## Role-based permissions (RBAC)
-
-Every endpoint must declare which roles can use it, with the classes in `backend/apps/accounts/permissions.py`. Access is granted if **any** of the user's roles is allowed. Anonymous users, inactive users and users without an allowed role get 401/403.
-
-Same roles for the whole view:
-
-```python
-from apps.accounts.models import RoleName
-from apps.accounts.permissions import HasRole
-
-class InventoryItemViewSet(viewsets.ModelViewSet):
-    permission_classes = [HasRole(RoleName.ADMINISTRATOR)]
-```
-
-Different roles per action (ViewSet) or per HTTP method (`APIView`, keys `get`, `post`, ...):
-
-```python
-from apps.accounts.permissions import RoleActionPermission
-
-class PetViewSet(viewsets.ModelViewSet):
-    permission_classes = [RoleActionPermission]
-    role_permissions = {
-        "list": [RoleName.RECEPTIONIST, RoleName.VETERINARIAN],
-        "retrieve": [RoleName.RECEPTIONIST, RoleName.VETERINARIAN, RoleName.OWNER],
-        "create": [RoleName.RECEPTIONIST],
-        "*": [RoleName.ADMINISTRATOR],  # optional: allowed in every action
-    }
-```
-
-An action missing from `role_permissions` is denied (except for the `"*"` roles), so new endpoints are closed by default. Rules that depend on the object (for example, an owner can only see their own pets) go in `get_queryset()` or in the service, not here. Inside services or views, `has_any_role(request, [...])` gives the same check.
-
 ## Getting started
 
 ### With Docker (recommended)
@@ -119,3 +86,4 @@ cd frontend && npm run lint && npm run build
 |---|---|
 | Workshop 1: Requirements Analysis and User Stories | [Workshops/Workshop-1/](Workshops/Workshop-1/README.md) |
 | Workshop 2: Architecture and System Design | [Workshops/Workshop-2/](Workshops/Workshop-2/README.md) |
+| Developer guide: code conventions and role-based permissions | [docs/development-guide.md](docs/development-guide.md) |
