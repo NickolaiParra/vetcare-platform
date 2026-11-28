@@ -435,8 +435,8 @@ a {
   backdrop-filter: blur(18px);
 }
 .login-logo {
-  width: 72px;
-  height: 72px;
+  width: 104px;
+  height: 104px;
   object-fit: contain;
 }
 .login-welcome {
