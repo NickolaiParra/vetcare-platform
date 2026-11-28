@@ -41,7 +41,7 @@ vetcare-platform/
 └── .env.example           Environment variables template
 ```
 
-Each backend app follows the same layers: `views.py` (endpoints) → `serializers.py` (input/output DTOs) → `services.py` (business logic) → `models.py`. Views must not contain business logic; put it in `services.py`.
+Each backend app follows the same layers: `views.py` (endpoints) → `serializers.py` (input/output DTOs) → `services.py` (business logic) → `models.py`.
 
 ## Getting started
 
@@ -88,3 +88,4 @@ cd frontend && npm run lint && npm run build
 |---|---|
 | Workshop 1: Requirements Analysis and User Stories | [Workshops/Workshop-1/](Workshops/Workshop-1/README.md) |
 | Workshop 2: Architecture and System Design | [Workshops/Workshop-2/](Workshops/Workshop-2/README.md) |
+| Developer guide: code conventions and role-based permissions | [docs/development-guide.md](docs/development-guide.md) |
