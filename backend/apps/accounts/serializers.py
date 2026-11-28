@@ -1,6 +1,8 @@
+from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import User
+from .models import RoleName, User
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -23,3 +25,63 @@ class RefreshSerializer(serializers.Serializer):
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField(required=False, allow_blank=True)
+
+
+# --- Gestión del personal ------------------------------------------------------------
+
+
+class StaffSerializer(serializers.ModelSerializer):
+    """Salida: cuenta del personal con sus roles."""
+
+    roles = serializers.SlugRelatedField(many=True, read_only=True, slug_field="role_name")
+    is_locked = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "first_name",
+            "last_name",
+            "phone",
+            "is_active",
+            "is_locked",
+            "roles",
+            "created_at",
+            "last_login",
+        ]
+        read_only_fields = fields
+
+    def get_is_locked(self, user: User) -> bool:
+        return user.is_locked()
+
+
+def _validate_new_password(value: str) -> str:
+    try:
+        password_validation.validate_password(value)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(list(exc.messages)) from exc
+    return value
+
+
+class StaffWriteSerializer(serializers.Serializer):
+    """Entrada para crear (todo obligatorio) o editar (todo opcional) una cuenta."""
+
+    first_name = serializers.CharField(max_length=50)
+    last_name = serializers.CharField(max_length=50)
+    email = serializers.EmailField(max_length=255)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    roles = serializers.ListField(
+        child=serializers.ChoiceField(choices=RoleName.choices), allow_empty=False
+    )
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def __init__(self, *args, creating: bool = True, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not creating:
+            for field in self.fields.values():
+                field.required = False
+            self.fields["password"].allow_blank = True
+
+    def validate_password(self, value: str) -> str:
+        return _validate_new_password(value) if value else value
