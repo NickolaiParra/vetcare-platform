@@ -67,3 +67,31 @@ Rules (values in `config/settings/base.py`):
 - Passwords are stored with Argon2.
 
 Login, refresh and logout logic lives in `apps/accounts/services.py`; the session check runs in `apps/accounts/authentication.py` on every authenticated request.
+
+## Frontend
+
+```
+frontend/src/
+├── app/          router.tsx (all routes), routes.tsx (screens per role), guards.tsx (RequireAuth)
+├── auth/         store.ts (session, Zustand), hooks.ts (login, logout, inactivity), roles.ts
+├── api/          client.ts (axios with JWT and automatic refresh), one file per module (auth.ts, ...)
+├── components/   Shared UI: Button, Form/TextField/Select, DataTable, Alert/Card/Badge, Icon, PageHeader
+├── layouts/      StaffLayout (side menu) and OwnerLayout (owner portal, top menu)
+├── features/     One folder per module with its screens (auth/, clients/, scheduling/, ...)
+└── pages/        Generic pages (home, 403, 404, placeholders)
+```
+
+Conventions:
+
+- All user-facing text is in Spanish.
+- Call the API only through `api` from `src/api/client.ts`. It adds the token, refreshes it when it expires and closes the session if the refresh fails. Put each module's calls in `src/api/<module>.ts`.
+- Read and write server data with TanStack Query (`useQuery`, `useMutation`), not with `useEffect` + `useState`.
+- The current user is `useCurrentUser()` from `src/auth/store.ts`; its `roles` field is an array.
+- Build screens with the shared components and the CSS variables in `src/index.css` (colors, radius, fonts) instead of new colors.
+
+### Adding a screen
+
+1. Create the component in `src/features/<module>/`.
+2. Add an entry to `STAFF_ROUTES` (or `OWNER_ROUTES`) in `src/app/routes.tsx` with its path, label, icon and allowed roles.
+
+The side menu and the role check are generated from that list. Hiding a screen in the menu is only a convenience: the API must still protect the endpoint with the RBAC permissions described above.

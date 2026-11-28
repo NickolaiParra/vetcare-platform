@@ -37,6 +37,15 @@ vetcare-platform/
 │       ├── scheduling/    Rooms, schedules and appointments
 │       └── inventory/     Items, suppliers, batches and stock alerts
 ├── frontend/              React + TypeScript (Vite)
+│   └── src/
+│       ├── app/           Router, screens per role and route guards
+│       ├── auth/          Session store, login/logout and roles
+│       ├── api/           HTTP client (JWT and token refresh) and calls per module
+│       ├── components/    Shared UI components (buttons, forms, tables, alerts)
+│       ├── layouts/       Staff layout (side menu) and owner portal (top menu)
+│       ├── features/      Screens of each module
+│       └── pages/         Home, error and placeholder pages
+├── docs/                  Developer guide (conventions, permissions, authentication, frontend)
 ├── docker-compose.yml     PostgreSQL + API + web for local development
 └── .env.example           Environment variables template
 ```

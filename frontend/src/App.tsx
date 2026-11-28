@@ -1,28 +1,29 @@
-import { useEffect, useState } from 'react'
-import { getHealth } from './api/client'
-import logo from './logo.png'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import axios from 'axios'
+import { RouterProvider } from 'react-router'
+import { router } from './app/router'
+import { useIdleLogout } from './auth/hooks'
 
-type Estado = 'cargando' | 'ok' | 'error'
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      // No reintenta errores de autenticación, permisos o validación.
+      retry: (failureCount, error) => {
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined
+        if (status && status >= 400 && status < 500) return false
+        return failureCount < 2
+      },
+    },
+  },
+})
 
 export default function App() {
-  const [estado, setEstado] = useState<Estado>('cargando')
-
-  useEffect(() => {
-    getHealth()
-      .then(() => setEstado('ok'))
-      .catch(() => setEstado('error'))
-  }, [])
-
+  useIdleLogout()
   return (
-    <main className="inicio">
-      <img src={logo} alt="VetCare" className="logo" />
-      <h1>VetCare</h1>
-      <p>Sistema de gestión para clínica veterinaria</p>
-      <p className={`estado estado-${estado}`}>
-        {estado === 'cargando' && 'Conectando con la API…'}
-        {estado === 'ok' && 'API conectada'}
-        {estado === 'error' && 'No se pudo conectar con la API'}
-      </p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   )
 }
