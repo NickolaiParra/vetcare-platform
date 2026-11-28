@@ -34,6 +34,7 @@ services:
     build: ./frontend
     environment:
       VITE_PROXY_TARGET: http://api:8000
+      VITE_USE_POLLING: "true"
     ports:
       - "5173:5173"
     volumes:
