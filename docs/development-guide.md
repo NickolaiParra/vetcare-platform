@@ -45,3 +45,25 @@ class PetViewSet(viewsets.ModelViewSet):
 ```
 
 An action missing from `role_permissions` is denied (except for the `"*"` roles), so new endpoints are closed by default. Rules that depend on the object (for example, an owner can only see their own pets) go in `get_queryset()` or in the service, not here. Inside services or views, `has_any_role(request, [...])` gives the same check.
+
+## Authentication and sessions
+
+The API uses JWT (`djangorestframework-simplejwt`). Every token belongs to a server-side session (`user_session` table), so a session can be closed before its tokens expire.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `POST /api/accounts/login/` | `{"email", "password"}` | `200 {"access", "refresh", "user"}` · `401` wrong credentials · `423` account locked |
+| `POST /api/accounts/token/refresh/` | `{"refresh"}` | `200 {"access", "refresh"}` (the old refresh token stops working) · `401` session ended |
+| `POST /api/accounts/logout/` | `{"refresh"}` (optional) | `204`; every token of that session stops working |
+| `GET /api/accounts/me/` | | Current user and roles |
+
+Send the access token on every request as `Authorization: Bearer <access>`. When a request returns `401`, call the refresh endpoint once; if that also returns `401`, send the user back to the login page.
+
+Rules (values in `config/settings/base.py`):
+
+- Access token: 5 minutes. Refresh token: 8 hours, rotated on every refresh.
+- 5 consecutive failed logins lock the account for 15 minutes (`LOGIN_MAX_FAILED_ATTEMPTS`, `LOGIN_LOCKOUT_MINUTES`).
+- A session with no requests for 10 minutes ends and needs a new login (`SESSION_INACTIVITY_MINUTES`).
+- Passwords are stored with Argon2.
+
+Login, refresh and logout logic lives in `apps/accounts/services.py`; the session check runs in `apps/accounts/authentication.py` on every authenticated request.

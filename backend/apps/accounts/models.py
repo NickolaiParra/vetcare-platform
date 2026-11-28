@@ -99,3 +99,35 @@ class UserRole(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.email} → {self.role}"
+
+
+class UserSession(models.Model):
+    """Sesión iniciada con login. Permite cerrarla por logout o por inactividad (BR_06).
+
+    Los tokens JWT llevan el ``session_id``; si la sesión terminó, el token deja de servir
+    aunque su firma siga vigente.
+    """
+
+    id = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False, db_column="session_id"
+    )
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="sessions", db_column="user_id"
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    last_activity = models.DateTimeField(default=timezone.now)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    end_reason = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        db_table = "user_session"
+        ordering = ["-created_at"]
+        verbose_name = "sesión"
+        verbose_name_plural = "sesiones"
+
+    def __str__(self) -> str:
+        return f"{self.user.email} · {self.created_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def is_active(self) -> bool:
+        return self.ended_at is None

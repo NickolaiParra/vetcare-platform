@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import Role, User, UserRole
+from .models import Role, User, UserRole, UserSession
 
 
 class UserRoleInline(admin.TabularInline):
@@ -48,3 +48,11 @@ class UserAdmin(BaseUserAdmin):
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
     list_display = ["role_name", "description"]
+
+
+@admin.register(UserSession)
+class UserSessionAdmin(admin.ModelAdmin):
+    list_display = ["user", "created_at", "last_activity", "ended_at", "end_reason"]
+    list_filter = ["end_reason"]
+    search_fields = ["user__email"]
+    readonly_fields = ["id", "user", "created_at", "last_activity", "ended_at", "end_reason"]
