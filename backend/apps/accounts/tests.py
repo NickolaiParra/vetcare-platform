@@ -69,14 +69,14 @@ def test_me_requiere_autenticacion(client):
 
 
 def test_me_devuelve_roles(client):
-    user = services.create_user(
+    services.create_user(
         email="r@vetcare.co",
         password="x",
         first_name="R",
         last_name="S",
         roles=[RoleName.RECEPTIONIST],
     )
-    client.force_login(user)
-    data = client.get("/api/accounts/me/").json()
+    tokens = services.login(email="r@vetcare.co", password="x")
+    data = client.get("/api/accounts/me/", HTTP_AUTHORIZATION=f"Bearer {tokens.access}").json()
     assert data["email"] == "r@vetcare.co"
     assert data["roles"] == ["RECEPTIONIST"]
