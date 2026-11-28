@@ -45,6 +45,7 @@ vetcare-platform/
 │       ├── layouts/       Staff layout (side menu) and owner portal (top menu)
 │       ├── features/      Screens of each module
 │       └── pages/         Home, error and placeholder pages
+├── docs/                  Developer guide (conventions, permissions, authentication, frontend)
 ├── docker-compose.yml     PostgreSQL + API + web for local development
 └── .env.example           Environment variables template
 ```
