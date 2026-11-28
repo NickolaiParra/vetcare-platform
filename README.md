@@ -41,6 +41,8 @@ vetcare-platform/
 └── .env.example           Environment variables template
 ```
 
+Each backend app follows the same layers: `views.py` (endpoints) → `serializers.py` (input/output DTOs) → `services.py` (business logic) → `models.py`.
+
 ## Getting started
 
 ### With Docker (recommended)
