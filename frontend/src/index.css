@@ -1,0 +1,43 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #1f2937;
+  background: #f8fafc;
+}
+
+body {
+  margin: 0;
+}
+
+.inicio {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.logo {
+  width: 120px;
+}
+
+.estado {
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+}
+
+.estado-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.estado-error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.estado-cargando {
+  background: #e5e7eb;
+}

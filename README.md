@@ -26,10 +26,62 @@ Centralized web platform for veterinary clinics: client and patient records, app
 vetcare-platform/
 ├── Workshops/
 │   ├── Workshop-1/        Requirements, user stories and story map
-│   └── Workshop-2/       Architecture and system design
-├── frontend/             React application (planned)
-└── backend/              API (planned)
+│   └── Workshop-2/        Architecture and system design
+├── backend/               Django 5 + Django REST Framework API
+│   ├── config/            Settings per environment (base, dev, test, prod) and root URLs
+│   └── apps/
+│       ├── common/        Shared utilities and /api/health/
+│       ├── accounts/      Users, roles (RBAC) and user_role
+│       ├── clients/       Owners and pets
+│       ├── clinical/      Consultation records and audit log
+│       ├── scheduling/    Rooms, schedules and appointments
+│       └── inventory/     Items, suppliers, batches and stock alerts
+├── frontend/              React + TypeScript (Vite)
+├── docker-compose.yml     PostgreSQL + API + web for local development
+└── .env.example           Environment variables template
 ```
+
+Each backend app follows the same layers: `views.py` (endpoints) → `serializers.py` (input/output DTOs) → `services.py` (business logic) → `models.py`. Views must not contain business logic; put it in `services.py`.
+
+## Getting started
+
+### With Docker (recommended)
+
+```bash
+cp .env.example .env
+docker compose up --build
+docker compose exec api python manage.py createsuperuser
+```
+
+- Frontend: http://localhost:5173
+- API health check: http://localhost:8000/api/health/
+- Django admin: http://localhost:8000/admin/
+
+### Without Docker
+
+Requires Python 3.12+, Node 22+ and a local PostgreSQL 16 with the credentials from `.env.example`.
+
+```bash
+# Backend
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+python manage.py migrate
+python manage.py runserver
+
+# Frontend (another terminal)
+cd frontend
+npm install
+npm run dev
+```
+
+### Tests and lint
+
+```bash
+cd backend && pytest && ruff check .
+cd frontend && npm run lint && npm run build
+```
+
 ## Documentation
 
 | Deliverable | Location |
