@@ -35,7 +35,8 @@ vetcare-platform/
 │       ├── clients/       Owners and pets
 │       ├── clinical/      Consultation records and audit log
 │       ├── scheduling/    Rooms, schedules and appointments
-│       └── inventory/     Items, suppliers, batches and stock alerts
+│       ├── inventory/     Items, suppliers, batches and stock alerts
+│       └── hospitalization/ Cages, admissions, rounds and status changes
 ├── frontend/              React + TypeScript (Vite)
 │   └── src/
 │       ├── app/           Router, screens per role and route guards
