@@ -1,6 +1,8 @@
 import { createBrowserRouter } from 'react-router'
 import { ROLES, STAFF_ROLES } from '../auth/roles'
+import { ActivatePage } from '../features/auth/ActivatePage'
 import { LoginPage } from '../features/auth/LoginPage'
+import { RegisterPage } from '../features/auth/RegisterPage'
 import { OwnerLayout } from '../layouts/OwnerLayout'
 import { StaffLayout } from '../layouts/StaffLayout'
 import { NotFoundPage } from '../pages/ErrorPages'
@@ -18,6 +20,22 @@ export const router = createBrowserRouter([
     element: (
       <PublicOnly>
         <LoginPage />
+      </PublicOnly>
+    ),
+  },
+  {
+    path: '/registro',
+    element: (
+      <PublicOnly>
+        <RegisterPage />
+      </PublicOnly>
+    ),
+  },
+  {
+    path: '/activar/:token',
+    element: (
+      <PublicOnly>
+        <ActivatePage />
       </PublicOnly>
     ),
   },

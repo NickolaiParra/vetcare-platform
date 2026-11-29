@@ -131,3 +131,9 @@ SESSION_INACTIVITY_MINUTES = 10
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "VetCare <no-responder@vetcare.local>")
+
+# Dirección del frontend, para armar los enlaces que se envían por correo.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+# Vigencia del enlace de invitación al portal del propietario (FR_17).
+OWNER_INVITATION_HOURS = 72

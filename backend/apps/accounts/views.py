@@ -1,6 +1,7 @@
 """Endpoints de cuentas: login, refresh, logout y datos del usuario actual."""
 
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import (
@@ -16,8 +17,10 @@ from . import services
 from .models import RoleName
 from .permissions import HasRole
 from .serializers import (
+    InvitationActivateSerializer,
     LoginSerializer,
     LogoutSerializer,
+    OwnerRegisterSerializer,
     RefreshSerializer,
     StaffSerializer,
     StaffWriteSerializer,
@@ -54,6 +57,73 @@ def login(request):
             "user": UserSerializer(result.user).data,
         }
     )
+
+
+def _session_response(result, http_status=status.HTTP_200_OK) -> Response:
+    return Response(
+        {
+            "access": result.access,
+            "refresh": result.refresh,
+            "user": UserSerializer(result.user).data,
+        },
+        status=http_status,
+    )
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def register(request):
+    """Autorregistro de un propietario. Crea la cuenta, la ficha y abre la sesión (FR_01)."""
+    data = OwnerRegisterSerializer(data=request.data)
+    data.is_valid(raise_exception=True)
+    try:
+        result = services.register_owner(**data.validated_data)
+    except services.BusinessRuleError as exc:
+        return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+    return _session_response(result, status.HTTP_201_CREATED)
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def invitation(request, token):
+    """Datos de una invitación vigente, para mostrarlos en la pantalla de activación."""
+    try:
+        owner = services.get_invited_owner(token)
+    except services.BusinessRuleError as exc:
+        return _error(str(exc), "invalid_invitation", status.HTTP_400_BAD_REQUEST)
+    return Response(
+        {"first_name": owner.first_name, "last_name": owner.last_name, "email": owner.email}
+    )
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def activate_invitation(request, token):
+    """Activa la cuenta del propietario invitado con la contraseña que elige (FR_02)."""
+    data = InvitationActivateSerializer(data=request.data)
+    data.is_valid(raise_exception=True)
+    try:
+        result = services.activate_invitation(token=token, **data.validated_data)
+    except services.BusinessRuleError as exc:
+        return _error(str(exc), "invalid_invitation", status.HTTP_400_BAD_REQUEST)
+    return _session_response(result, status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@permission_classes([HasRole(RoleName.RECEPTIONIST, RoleName.ADMINISTRATOR)])
+def invite_owner(request, owner_id):
+    """Envía al propietario la invitación para activar su cuenta del portal (FR_17)."""
+    from apps.clients.models import Owner
+
+    owner = get_object_or_404(Owner, pk=owner_id)
+    try:
+        services.send_owner_invitation(owner)
+    except services.BusinessRuleError as exc:
+        return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+    return Response({"detail": f"Invitación enviada a {owner.email}."})
 
 
 @api_view(["POST"])
