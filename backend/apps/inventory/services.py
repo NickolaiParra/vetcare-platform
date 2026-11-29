@@ -3,7 +3,7 @@
 from django.db import transaction
 from django.db.models import ProtectedError
 
-from .models import InventoryItem, Supplier
+from .models import InventoryBatch, InventoryItem, PurchaseReceipt, Supplier
 
 
 class InventoryBusinessRuleError(Exception):
@@ -72,3 +72,63 @@ def delete_inventory_item(item: InventoryItem) -> None:
         raise InventoryBusinessRuleError(
             "No se puede eliminar un ítem que tiene registros asociados."
         ) from exc
+
+
+def purchase_receipt_queryset():
+    return (
+        PurchaseReceipt.objects.select_related("supplier", "received_by")
+        .prefetch_related("batches__item")
+    )
+
+
+@transaction.atomic
+def create_purchase_receipt(
+    *,
+    supplier: Supplier,
+    receipt_number: str,
+    received_by,
+    items: list[dict],
+    notes: str = "",
+) -> PurchaseReceipt:
+    if PurchaseReceipt.objects.filter(supplier=supplier, receipt_number=receipt_number).exists():
+        raise InventoryBusinessRuleError(
+            "Ya existe una recepción con ese número para este proveedor."
+        )
+
+    seen_lots = set()
+    for line in items:
+        item = line["item"]
+        lot_number = line["lot_number"]
+        if item.supplier_id != supplier.pk:
+            raise InventoryBusinessRuleError(
+                "Todos los ítems deben pertenecer al proveedor de la recepción."
+            )
+        lot_key = (item.pk, lot_number)
+        if lot_key in seen_lots or InventoryBatch.objects.filter(
+            item=item, lot_number=lot_number
+        ).exists():
+            raise InventoryBusinessRuleError(
+                "El número de lote ya está registrado para este ítem."
+            )
+        seen_lots.add(lot_key)
+
+    receipt = PurchaseReceipt.objects.create(
+        supplier=supplier,
+        receipt_number=receipt_number,
+        received_by=received_by,
+        notes=notes,
+    )
+    InventoryBatch.objects.bulk_create(
+        [
+            InventoryBatch(
+                item=line["item"],
+                purchase_receipt=receipt,
+                lot_number=line["lot_number"],
+                expiration_date=line["expiration_date"],
+                quantity_received=line["quantity_received"],
+                quantity_remaining=line["quantity_received"],
+            )
+            for line in items
+        ]
+    )
+    return purchase_receipt_queryset().get(pk=receipt.pk)

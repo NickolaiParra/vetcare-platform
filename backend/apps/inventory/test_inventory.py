@@ -15,6 +15,7 @@ pytestmark = pytest.mark.django_db
 
 SUPPLIER_URL = "/api/inventory/suppliers/"
 ITEM_URL = "/api/inventory/items/"
+RECEIPT_URL = "/api/inventory/receipts/"
 
 
 def make_user(email, role):
@@ -226,3 +227,137 @@ def test_no_elimina_item_con_lotes(api, supplier, admin):
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
     assert InventoryItem.objects.filter(pk=item.pk).exists()
+
+
+def test_recepcion_crea_lotes_con_stock_inicial_y_autor(api, supplier, admin):
+    item = api.post(ITEM_URL, item_data(supplier), format="json").json()
+    response = api.post(
+        RECEIPT_URL,
+        {
+            "supplier": supplier.pk,
+            "receipt_number": "RC-2026-001",
+            "items": [
+                {
+                    "item": item["id"],
+                    "lot_number": "LOT-2026-A",
+                    "expiration_date": "2027-12-01",
+                    "quantity_received": 25,
+                },
+                {
+                    "item": item["id"],
+                    "lot_number": "LOT-2026-B",
+                    "expiration_date": "2028-01-15",
+                    "quantity_received": 10,
+                },
+            ],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+    receipt = PurchaseReceipt.objects.get(pk=response.json()["id"])
+    batches = list(InventoryBatch.objects.filter(purchase_receipt=receipt).order_by("lot_number"))
+    assert receipt.received_by == admin
+    assert len(batches) == 2
+    quantities = [
+        (batch.lot_number, batch.quantity_received, batch.quantity_remaining) for batch in batches
+    ]
+    assert quantities == [
+        ("LOT-2026-A", 25, 25),
+        ("LOT-2026-B", 10, 10),
+    ]
+    assert response.json()["batches"][0]["item_name"] == "Amoxicilina"
+
+
+def test_recepciones_requieren_autenticacion_y_rol_administrador(supplier):
+    assert APIClient().get(RECEIPT_URL).status_code == 401
+    veterinarian = client_for(make_user("vet-receipt@vetcare.co", RoleName.VETERINARIAN))
+    assert veterinarian.get(RECEIPT_URL).status_code == 403
+    response = veterinarian.post(
+        RECEIPT_URL, {"supplier": supplier.pk}, format="json"
+    )
+    assert response.status_code == 403
+
+
+def test_recepcion_rechaza_items_de_otro_proveedor_sin_guardar(api, supplier):
+    other_supplier = Supplier.objects.create(name="Otro proveedor")
+    item = api.post(ITEM_URL, item_data(other_supplier, name="Vacuna antirrábica"), format="json")
+    response = api.post(
+        RECEIPT_URL,
+        {
+            "supplier": supplier.pk,
+            "receipt_number": "RC-2026-002",
+            "items": [
+                {
+                    "item": item.json()["id"],
+                    "lot_number": "LOT-2026-C",
+                    "expiration_date": "2027-12-01",
+                    "quantity_received": 5,
+                }
+            ],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    assert not PurchaseReceipt.objects.filter(receipt_number="RC-2026-002").exists()
+    assert not InventoryBatch.objects.filter(lot_number="LOT-2026-C").exists()
+
+
+def test_recepcion_exige_items_y_cantidades_positivas(api, supplier):
+    empty = api.post(
+        RECEIPT_URL,
+        {"supplier": supplier.pk, "receipt_number": "RC-2026-003", "items": []},
+        format="json",
+    )
+    item = api.post(ITEM_URL, item_data(supplier), format="json").json()
+    zero_quantity = api.post(
+        RECEIPT_URL,
+        {
+            "supplier": supplier.pk,
+            "receipt_number": "RC-2026-004",
+            "items": [
+                {
+                    "item": item["id"],
+                    "lot_number": "LOT-2026-D",
+                    "expiration_date": "2027-12-01",
+                    "quantity_received": 0,
+                }
+            ],
+        },
+        format="json",
+    )
+
+    assert empty.status_code == 400
+    assert zero_quantity.status_code == 400
+    assert PurchaseReceipt.objects.count() == 0
+
+
+def test_recepcion_no_duplica_numero_ni_lote(api, supplier):
+    item = api.post(ITEM_URL, item_data(supplier), format="json").json()
+    body = {
+        "supplier": supplier.pk,
+        "receipt_number": "RC-2026-005",
+        "items": [
+            {
+                "item": item["id"],
+                "lot_number": "LOT-2026-E",
+                "expiration_date": "2027-12-01",
+                "quantity_received": 5,
+            }
+        ],
+    }
+    assert api.post(RECEIPT_URL, body, format="json").status_code == 201
+
+    duplicate_receipt = api.post(RECEIPT_URL, body, format="json")
+    duplicate_lot = api.post(
+        RECEIPT_URL,
+        {**body, "receipt_number": "RC-2026-006"},
+        format="json",
+    )
+
+    assert duplicate_receipt.status_code == 400
+    assert duplicate_lot.status_code == 400
+    assert PurchaseReceipt.objects.count() == 1
+    assert InventoryBatch.objects.count() == 1
