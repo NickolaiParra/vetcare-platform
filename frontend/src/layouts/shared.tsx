@@ -2,10 +2,28 @@ import { useNavigate } from 'react-router'
 import { useLogout } from '../auth/hooks'
 import { ROLE_LABELS } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
+import unal from '../assets/unal-bogota.png'
 import { Icon } from '../components/Icon'
+import logo from '../logo.png'
 
+/** Logo y nombre de VetCare. */
 export function Brand({ size = 'md' }: { size?: 'md' | 'lg' }) {
-  return <span className={`brand brand-${size}`}>VetCare</span>
+  return (
+    <span className="brand-lockup">
+      <img src={logo} alt="" className={`brand-logo brand-logo-${size}`} />
+      <span className={`brand brand-${size}`}>VetCare</span>
+    </span>
+  )
+}
+
+/** Escudo y nombre de la Universidad Nacional de Colombia, sede Bogotá. */
+export function UniversityBadge() {
+  return (
+    <span className="university">
+      <img src={unal} alt="Universidad Nacional de Colombia" className="university-logo" />
+      <span className="university-campus">Sede Bogotá</span>
+    </span>
+  )
 }
 
 function initials(first: string, last: string) {
