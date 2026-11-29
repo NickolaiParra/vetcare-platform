@@ -132,3 +132,32 @@ class InvitationActivateSerializer(serializers.Serializer):
 
     def validate_password(self, value: str) -> str:
         return _validate_new_password(value)
+
+
+# --- Respuestas (solo para documentar la API en OpenAPI) ------------------------------
+
+
+class SessionSerializer(serializers.Serializer):
+    access = serializers.CharField(help_text="Token de acceso (JWT). Dura 5 minutos.")
+    refresh = serializers.CharField(help_text="Token para renovar la sesión.")
+    user = UserSerializer()
+
+
+class TokenPairSerializer(serializers.Serializer):
+    access = serializers.CharField()
+    refresh = serializers.CharField()
+
+
+class ErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField(help_text="Mensaje para mostrar al usuario.")
+    code = serializers.CharField(help_text="Código del error, p. ej. invalid_credentials.")
+
+
+class InvitationSerializer(serializers.Serializer):
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    email = serializers.EmailField()
+
+
+class DetailSerializer(serializers.Serializer):
+    detail = serializers.CharField()
