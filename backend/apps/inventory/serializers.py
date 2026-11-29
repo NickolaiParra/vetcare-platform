@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from .models import InventoryItem, Supplier
+from .models import InventoryBatch, InventoryItem, PurchaseReceipt, Supplier
 
 
 class SupplierSerializer(serializers.ModelSerializer):
@@ -25,3 +25,56 @@ class InventoryItemSerializer(serializers.ModelSerializer):
             "is_active",
         ]
         read_only_fields = ["id"]
+
+
+class PurchaseReceiptItemInputSerializer(serializers.Serializer):
+    item = serializers.PrimaryKeyRelatedField(
+        queryset=InventoryItem.objects.filter(is_active=True)
+    )
+    lot_number = serializers.CharField(max_length=100)
+    expiration_date = serializers.DateField()
+    quantity_received = serializers.IntegerField(min_value=1)
+
+
+class InventoryBatchReadSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source="item.name", read_only=True)
+    item_type = serializers.CharField(source="item.item_type", read_only=True)
+
+    class Meta:
+        model = InventoryBatch
+        fields = [
+            "id",
+            "item",
+            "item_name",
+            "item_type",
+            "lot_number",
+            "expiration_date",
+            "quantity_received",
+            "quantity_remaining",
+        ]
+        read_only_fields = fields
+
+
+class PurchaseReceiptSerializer(serializers.ModelSerializer):
+    items = PurchaseReceiptItemInputSerializer(many=True, write_only=True)
+    batches = InventoryBatchReadSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PurchaseReceipt
+        fields = [
+            "id",
+            "supplier",
+            "receipt_number",
+            "received_by",
+            "received_at",
+            "notes",
+            "items",
+            "batches",
+        ]
+        read_only_fields = ["id", "received_by", "received_at"]
+
+    def validate(self, attrs):
+        items = attrs.get("items", [])
+        if not items:
+            raise serializers.ValidationError({"items": "Agregue al menos un ítem."})
+        return attrs

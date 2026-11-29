@@ -38,6 +38,41 @@ export interface InventoryItemInput {
   is_active?: boolean
 }
 
+export interface PurchaseReceiptLineInput {
+  item: InventoryItem['id']
+  lot_number: string
+  expiration_date: string
+  quantity_received: number
+}
+
+export interface PurchaseReceiptInput {
+  supplier: number
+  receipt_number: string
+  notes?: string
+  items: PurchaseReceiptLineInput[]
+}
+
+export interface InventoryBatch {
+  id: string
+  item: InventoryItem['id']
+  item_name: string
+  item_type: InventoryItemType
+  lot_number: string
+  expiration_date: string
+  quantity_received: number
+  quantity_remaining: number
+}
+
+export interface PurchaseReceipt {
+  id: string
+  supplier: number
+  receipt_number: string
+  received_by: number
+  received_at: string
+  notes: string
+  batches: InventoryBatch[]
+}
+
 export interface InventoryPage<T> {
   count: number
   next: string | null
@@ -47,10 +82,28 @@ export interface InventoryPage<T> {
 
 const SUPPLIERS_URL = '/inventory/suppliers/'
 const ITEMS_URL = '/inventory/items/'
+const RECEIPTS_URL = '/inventory/receipts/'
 
 export async function listSuppliers(): Promise<InventoryPage<Supplier>> {
   const { data } = await api.get<InventoryPage<Supplier>>(SUPPLIERS_URL)
   return data
+}
+
+async function listAll<T>(url: string): Promise<T[]> {
+  const results: T[] = []
+  let page = 1
+  let hasNext = true
+  while (hasNext) {
+    const { data } = await api.get<InventoryPage<T>>(url, { params: { page } })
+    results.push(...data.results)
+    hasNext = data.next !== null
+    page += 1
+  }
+  return results
+}
+
+export async function listAllSuppliers(): Promise<Supplier[]> {
+  return listAll<Supplier>(SUPPLIERS_URL)
 }
 
 export async function getSupplier(id: number): Promise<Supplier> {
@@ -77,6 +130,10 @@ export async function listInventoryItems(): Promise<InventoryPage<InventoryItem>
   return data
 }
 
+export async function listAllInventoryItems(): Promise<InventoryItem[]> {
+  return listAll<InventoryItem>(ITEMS_URL)
+}
+
 export async function getInventoryItem(id: string): Promise<InventoryItem> {
   const { data } = await api.get<InventoryItem>(`${ITEMS_URL}${id}/`)
   return data
@@ -97,4 +154,21 @@ export async function updateInventoryItem(
 
 export async function deleteInventoryItem(id: string): Promise<void> {
   await api.delete(`${ITEMS_URL}${id}/`)
+}
+
+export async function listPurchaseReceipts(): Promise<InventoryPage<PurchaseReceipt>> {
+  const { data } = await api.get<InventoryPage<PurchaseReceipt>>(RECEIPTS_URL)
+  return data
+}
+
+export async function getPurchaseReceipt(id: string): Promise<PurchaseReceipt> {
+  const { data } = await api.get<PurchaseReceipt>(`${RECEIPTS_URL}${id}/`)
+  return data
+}
+
+export async function createPurchaseReceipt(
+  input: PurchaseReceiptInput,
+): Promise<PurchaseReceipt> {
+  const { data } = await api.post<PurchaseReceipt>(RECEIPTS_URL, input)
+  return data
 }

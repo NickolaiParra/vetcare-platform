@@ -4,13 +4,14 @@ Solo validan la entrada, llaman a services y responden.
 """
 
 from rest_framework import mixins, status, viewsets
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
 from apps.accounts.permissions import HasRole
 
 from . import services
-from .serializers import InventoryItemSerializer, SupplierSerializer
+from .serializers import InventoryItemSerializer, PurchaseReceiptSerializer, SupplierSerializer
 
 
 class SupplierViewSet(
@@ -79,3 +80,28 @@ class InventoryItemViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PurchaseReceiptViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    permission_classes = [HasRole(RoleName.ADMINISTRATOR)]
+    serializer_class = PurchaseReceiptSerializer
+
+    def get_queryset(self):
+        return services.purchase_receipt_queryset()
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data.copy()
+        items = data.pop("items")
+        try:
+            serializer.instance = services.create_purchase_receipt(
+                **data,
+                items=items,
+                received_by=self.request.user,
+            )
+        except services.InventoryBusinessRuleError as exc:
+            raise ValidationError({"detail": str(exc), "code": "business_rule"}) from exc
