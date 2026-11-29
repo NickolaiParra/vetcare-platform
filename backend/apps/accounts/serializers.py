@@ -2,6 +2,8 @@ from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from apps.clients.models import ContactChannel
+
 from .models import RoleName, User
 
 
@@ -85,3 +87,32 @@ class StaffWriteSerializer(serializers.Serializer):
 
     def validate_password(self, value: str) -> str:
         return _validate_new_password(value) if value else value
+
+
+# --- Cuentas de propietarios ---------------------------------------------------------
+
+
+class OwnerRegisterSerializer(serializers.Serializer):
+    first_name = serializers.CharField(max_length=50)
+    last_name = serializers.CharField(max_length=50)
+    national_id = serializers.RegexField(
+        r"^[0-9A-Za-z-]{5,20}$",
+        max_length=20,
+        error_messages={"invalid": "Escribe una cédula válida (solo números y letras)."},
+    )
+    email = serializers.EmailField(max_length=255)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    preferred_contact_channel = serializers.ChoiceField(
+        choices=ContactChannel.choices, required=False
+    )
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_password(self, value: str) -> str:
+        return _validate_new_password(value)
+
+
+class InvitationActivateSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_password(self, value: str) -> str:
+        return _validate_new_password(value)

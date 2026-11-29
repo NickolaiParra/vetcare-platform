@@ -85,6 +85,23 @@ Rules:
 - Role changes apply from the user's next login: each session keeps the roles it started with (stored in `user_session.roles`).
 - An administrator cannot deactivate their own account or remove their own Administrator role, and the clinic always keeps at least one active administrator.
 
+## Owner portal accounts
+
+Pet owners get their portal account in one of two ways. Both create the user with the Owner role, link it to the `owner` record and return the same body as the login (the session starts right away).
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `POST /api/accounts/register/` | Anyone | `{"first_name", "last_name", "national_id", "email", "phone", "preferred_contact_channel", "password"}` | Self-registration. If the clinic already registered that `national_id` with the same email and no account, that record is linked instead of creating a new one |
+| `POST /api/accounts/owners/<owner_id>/invite/` | Receptionist, Administrator | | Emails the owner a link `FRONTEND_URL/activar/<token>` |
+| `GET /api/accounts/invitations/<token>/` | Anyone | | Name and email of a valid invitation |
+| `POST /api/accounts/invitations/<token>/activate/` | Anyone | `{"password"}` | Creates the account with the email the clinic registered |
+
+Rules:
+
+- The invitation token is signed (no table), expires after `OWNER_INVITATION_HOURS` (72) and works once: after activation the owner already has an account.
+- In development emails are printed to the console: `docker compose logs api`. To send an invitation without the receptionist screen: `docker compose exec api python manage.py invite_owner <national_id>`.
+- `FRONTEND_URL` (in `.env`) is the base of the links sent by email.
+
 ## Frontend
 
 ```

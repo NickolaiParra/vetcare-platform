@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.conf import settings
+from django.core import signing
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 from rest_framework_simplejwt.exceptions import TokenError
@@ -301,3 +303,140 @@ def set_staff_active(user: User, *, active: bool, acting_user: User) -> User:
         user.locked_until = None
     user.save(update_fields=["is_active", "failed_login_attempts", "locked_until"])
     return user
+
+
+# --- Cuentas de propietarios: autorregistro e invitación (FR_01, FR_02, FR_17) ----------
+
+INVITATION_SALT = "accounts.owner-invitation"
+
+
+def _owner_model():
+    # Import diferido: clients depende del modelo de usuario de esta app.
+    from apps.clients.models import Owner
+
+    return Owner
+
+
+@transaction.atomic
+def register_owner(
+    *,
+    email: str,
+    password: str,
+    first_name: str,
+    last_name: str,
+    national_id: str,
+    phone: str = "",
+    preferred_contact_channel: str | None = None,
+) -> LoginResult:
+    """Autorregistro de un propietario: crea su cuenta y su ficha, y abre la sesión.
+
+    Si la clínica ya registró a esa persona (misma cédula y mismo correo, sin cuenta), se
+    vincula esa ficha en lugar de crear otra.
+    """
+    Owner = _owner_model()
+    email = User.objects.normalize_email(email.strip()).lower()
+    national_id = national_id.strip()
+    if User.objects.filter(email__iexact=email).exists():
+        raise BusinessRuleError("Ya existe una cuenta con ese correo. Inicia sesión.")
+
+    owner = Owner.objects.select_for_update().filter(national_id=national_id).first()
+    if owner is not None and (owner.user_id or owner.email.lower() != email):
+        raise BusinessRuleError(
+            "Ya hay un propietario registrado con esa cédula. "
+            "Pide a la clínica que te envíe la invitación para activar tu cuenta."
+        )
+
+    user = create_user(
+        email=email,
+        password=password,
+        first_name=first_name,
+        last_name=last_name,
+        phone=phone,
+        roles=[RoleName.OWNER],
+    )
+    if owner is None:
+        owner = Owner(national_id=national_id, email=email)
+    owner.user = user
+    owner.first_name, owner.last_name = first_name, last_name
+    owner.phone = phone or owner.phone
+    if preferred_contact_channel:
+        owner.preferred_contact_channel = preferred_contact_channel
+    owner.save()
+    return login(email=email, password=password)
+
+
+def make_invitation_token(owner) -> str:
+    """Token firmado con el id del propietario. Vence según OWNER_INVITATION_HOURS."""
+    return signing.dumps(str(owner.pk), salt=INVITATION_SALT)
+
+
+def invitation_link(owner) -> str:
+    return f"{settings.FRONTEND_URL.rstrip('/')}/activar/{make_invitation_token(owner)}"
+
+
+def send_owner_invitation(owner) -> str:
+    """Envía al propietario el enlace para activar su cuenta del portal (FR_17)."""
+    if owner.user_id:
+        raise BusinessRuleError("Este propietario ya tiene una cuenta activa.")
+    if not owner.email:
+        raise BusinessRuleError("El propietario no tiene correo registrado.")
+    if User.objects.filter(email__iexact=owner.email).exists():
+        raise BusinessRuleError("Ya existe una cuenta con el correo de este propietario.")
+    link = invitation_link(owner)
+    hours = settings.OWNER_INVITATION_HOURS
+    send_mail(
+        subject="Activa tu cuenta del portal de VetCare",
+        message=(
+            f"Hola, {owner.first_name}:\n\n"
+            "La clínica te invita a usar el portal de VetCare, donde podrás ver la "
+            "información de tus mascotas y solicitar citas.\n\n"
+            f"Activa tu cuenta y elige tu contraseña en este enlace (vence en {hours} horas):\n"
+            f"{link}\n\n"
+            "Si no esperabas este correo, puedes ignorarlo."
+        ),
+        from_email=None,
+        recipient_list=[owner.email],
+    )
+    return link
+
+
+def get_invited_owner(token: str):
+    """Propietario de una invitación vigente y aún sin usar."""
+    Owner = _owner_model()
+    try:
+        owner_id = signing.loads(
+            token, salt=INVITATION_SALT, max_age=settings.OWNER_INVITATION_HOURS * 3600
+        )
+    except signing.SignatureExpired as exc:
+        raise BusinessRuleError("La invitación venció. Pide a la clínica una nueva.") from exc
+    except signing.BadSignature as exc:
+        raise BusinessRuleError("El enlace de invitación no es válido.") from exc
+    owner = Owner.objects.filter(pk=owner_id).first()
+    if owner is None or not owner.email:
+        raise BusinessRuleError("El enlace de invitación no es válido.")
+    if owner.user_id:
+        raise BusinessRuleError("Esta invitación ya se usó. Inicia sesión con tu correo.")
+    return owner
+
+
+@transaction.atomic
+def activate_invitation(*, token: str, password: str) -> LoginResult:
+    """Crea la cuenta del propietario invitado con la contraseña que elige (FR_02)."""
+    Owner = _owner_model()
+    owner = get_invited_owner(token)
+    owner = Owner.objects.select_for_update().get(pk=owner.pk)
+    if owner.user_id:
+        raise BusinessRuleError("Esta invitación ya se usó. Inicia sesión con tu correo.")
+    if User.objects.filter(email__iexact=owner.email).exists():
+        raise BusinessRuleError("Ya existe una cuenta con ese correo. Inicia sesión.")
+    user = create_user(
+        email=owner.email,
+        password=password,
+        first_name=owner.first_name,
+        last_name=owner.last_name,
+        phone=owner.phone,
+        roles=[RoleName.OWNER],
+    )
+    owner.user = user
+    owner.save(update_fields=["user"])
+    return login(email=user.email, password=password)

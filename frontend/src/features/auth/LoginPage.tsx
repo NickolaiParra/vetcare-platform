@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
 import { useLogin } from '../../auth/hooks'
 import { homePathFor } from '../../auth/roles'
@@ -8,8 +8,8 @@ import { Button } from '../../components/Button'
 import { Alert } from '../../components/Feedback'
 import { Form, TextField } from '../../components/Form'
 import logo from '../../logo.png'
+import { EMAIL_PATTERN } from './validation'
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 interface Errors {
   email?: string
@@ -84,6 +84,10 @@ export function LoginPage() {
             Iniciar sesión
           </Button>
         </Form>
+
+        <p className="login-footer">
+          ¿No tienes cuenta? <Link to="/registro">Regístrate</Link>
+        </p>
       </main>
     </div>
   )

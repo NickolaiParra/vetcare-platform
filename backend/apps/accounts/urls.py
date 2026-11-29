@@ -11,5 +11,13 @@ urlpatterns = [
     path("token/refresh/", views.refresh, name="token-refresh"),
     path("logout/", views.logout, name="logout"),
     path("me/", views.me, name="me"),
+    path("register/", views.register, name="register"),
+    path("invitations/<str:token>/", views.invitation, name="invitation"),
+    path(
+        "invitations/<str:token>/activate/",
+        views.activate_invitation,
+        name="invitation-activate",
+    ),
+    path("owners/<uuid:owner_id>/invite/", views.invite_owner, name="owner-invite"),
     *router.urls,
 ]
