@@ -12,7 +12,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def perro():
-    return Species.objects.create(species_name="Perro", consultation_group=SpeciesGroup.DOG)
+    return Species.objects.get(species_name="Perro")
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def test_nombre_de_especie_unico(perro):
 
 
 def test_un_propietario_con_varias_mascotas(owner, perro):
-    gato = Species.objects.create(species_name="Gato", consultation_group=SpeciesGroup.CAT)
+    gato = Species.objects.get(species_name="Gato")
     Pet.objects.create(owner=owner, species=perro, name="Max")
     Pet.objects.create(
         owner=owner, species=gato, name="Luna", current_weight=Decimal("4.25"), allergies="Polen"

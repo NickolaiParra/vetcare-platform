@@ -8,7 +8,7 @@ from django.db.models import ProtectedError
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.clients.models import Owner, Pet, Species, SpeciesGroup
+from apps.clients.models import Owner, Pet, Species
 from apps.hospitalization.models import (
     Cage,
     CageStatus,
@@ -35,13 +35,13 @@ def owner():
 
 @pytest.fixture
 def dog(owner):
-    perro = Species.objects.create(species_name="Perro", consultation_group=SpeciesGroup.DOG)
+    perro = Species.objects.get(species_name="Perro")
     return Pet.objects.create(owner=owner, species=perro, name="Max")
 
 
 @pytest.fixture
 def cat(owner):
-    gato = Species.objects.create(species_name="Gato", consultation_group=SpeciesGroup.CAT)
+    gato = Species.objects.get(species_name="Gato")
     return Pet.objects.create(owner=owner, species=gato, name="Luna")
 
 
