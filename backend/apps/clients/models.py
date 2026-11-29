@@ -8,16 +8,18 @@ import uuid
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
-from django.db.models.functions import Upper
+from django.db.models import Func
 from django.utils import timezone
 
 
 def search_index(field: str, name: str) -> GinIndex:
-    """Índice de trigramas para buscar texto contenido sin distinguir mayúsculas (NFR_08).
+    """Índice de trigramas para buscar texto contenido sin tildes ni mayúsculas (NFR_08).
 
-    Indexa ``UPPER(campo)``, que es la expresión que usa Django en ``__icontains``.
+    Indexa ``unaccent_upper(campo)``, la expresión que usa la búsqueda ``campo__search``
+    (ver ``lookups.py``).
     """
-    return GinIndex(OpClass(Upper(field), name="gin_trgm_ops"), name=name)
+    expression = Func(field, function="unaccent_upper")
+    return GinIndex(OpClass(expression, name="gin_trgm_ops"), name=name)
 
 
 class SpeciesGroup(models.TextChoices):

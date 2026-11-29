@@ -99,19 +99,18 @@ def search_owners(query: str = "") -> QuerySet[Owner]:
     """Propietarios que coinciden con el nombre, apellido, cédula o nombre de una mascota.
 
     Cada palabra debe aparecer en alguno de esos campos, así "laura gómez" encuentra a Laura
-    Gómez y "laura max" a la dueña de Max. Sin texto devuelve todos los propietarios.
+    Gómez y "laura max" a la dueña de Max. No importan las tildes ni las mayúsculas: "gomez"
+    encuentra a Gómez. Sin texto devuelve todos los propietarios.
 
-    Los ids se juntan con UNION para que PostgreSQL use los índices de trigramas de
-    0003_search_indexes en las dos tablas; con OR + EXISTS recorre toda la tabla ``owner``.
+    Los ids se juntan con UNION para que PostgreSQL use los índices de trigramas en las dos
+    tablas; con OR + EXISTS recorre toda la tabla ``owner``.
     """
     queryset = owner_detail_queryset()
     for term in query.split():
         by_owner = Owner.objects.filter(
-            Q(first_name__icontains=term)
-            | Q(last_name__icontains=term)
-            | Q(national_id__icontains=term)
+            Q(first_name__search=term) | Q(last_name__search=term) | Q(national_id__search=term)
         )
-        by_pet = Pet.objects.filter(name__icontains=term)
+        by_pet = Pet.objects.filter(name__search=term)
         matching_ids = by_owner.order_by().values("pk").union(by_pet.order_by().values("owner_id"))
         queryset = queryset.filter(pk__in=matching_ids)
     return queryset

@@ -136,11 +136,16 @@ Rules:
 
 ### Search
 
-`search` matches the owner's first name, last name, national ID or the name of any of their pets, ignoring case and matching partial text (`7986` finds `79865432`). With several words, every word must match one of those fields: `laura gómez` finds Laura Gómez and `laura max` finds the Laura who owns Max. Without `search` it lists every owner.
+`search` matches the owner's first name, last name, national ID or the name of any of their pets, ignoring case and accents and matching partial text: `gomez` finds Gómez and `7986` finds `79865432`. With several words, every word must match one of those fields: `laura gomez` finds Laura Gómez and `laura max` finds the Laura who owns Max. Without `search` it lists every owner.
 
-Accents count: `gomez` does not find `Gómez`.
+How it works:
 
-The search uses GIN trigram indexes on `UPPER(field)` (migration `clients/0003_search_indexes.py`, which also enables the `pg_trgm` extension). They work because `__icontains` filters on that same expression. `search_owners()` joins the owner and pet matches with `UNION` so PostgreSQL can use the indexes of both tables. With 50,000 owners and 75,000 pets a search takes under 250 ms (NFR_08 asks for less than 2 s). `test_search.py` checks with `EXPLAIN` that the indexes are used.
+- The lookup `field__search="text"` (`apps/clients/lookups.py`) compares `unaccent_upper(field)` with `unaccent_upper(text)`. Use it for any new search that must ignore accents; `__icontains` does not, and does not use these indexes.
+- `unaccent_upper` is a PostgreSQL function created by migration `clients/0004_search_without_accents.py`, together with the `pg_trgm` and `unaccent` extensions. It removes accents with `unaccent` and converts to uppercase.
+- The GIN trigram indexes are on `unaccent_upper(field)`, the same expression the lookup uses, so PostgreSQL uses them. Their SQL is written by hand in the migrations because Django generates the wrong parentheses for an `OpClass` around an expression.
+- `search_owners()` joins the owner and pet matches with `UNION` so PostgreSQL can use the indexes of both tables.
+
+With 50,000 owners and 75,000 pets a search takes under 350 ms (NFR_08 asks for less than 2 s). `test_search.py` checks with `EXPLAIN` that the indexes are used.
 
 ## Frontend
 

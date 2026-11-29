@@ -62,6 +62,9 @@ def found(api, search):
         ("laura", ["1020304050"]),  # nombre
         ("RUIZ", ["79865432"]),  # apellido, sin importar mayúsculas
         ("góm", ["1020304050"]),  # parte del apellido
+        ("gomez", ["1020304050"]),  # sin tilde encuentra "Gómez"
+        ("GÓMEZ", ["1020304050"]),
+        ("lúna", ["1020304050"]),  # con tilde encuentra "Luna"
         ("1020304050", ["1020304050"]),  # cédula completa
         ("7986", ["79865432"]),  # parte de la cédula
         ("toby", ["79865432"]),  # nombre de la mascota
@@ -79,6 +82,11 @@ def test_todas_las_palabras_deben_coincidir(api, clients):
 
 def test_sin_resultados(api, clients):
     assert found(api, "zzz") == []
+
+
+@pytest.mark.parametrize("search", ["%", "_", "\\"])
+def test_los_comodines_se_buscan_como_texto(api, clients, search):
+    assert found(api, search) == []
 
 
 def test_sin_texto_lista_todos_en_orden_alfabetico(api, clients):
@@ -150,12 +158,12 @@ def _plan(queryset) -> str:
     ],
 )
 def test_la_busqueda_de_propietarios_usa_su_indice(clients, field, index):
-    plan = _plan(Owner.objects.filter(**{f"{field}__icontains": "laur"}))
+    plan = _plan(Owner.objects.filter(**{f"{field}__search": "laur"}))
     assert index in plan
 
 
 def test_la_busqueda_de_mascotas_usa_su_indice(clients):
-    assert "pet_name_search" in _plan(Pet.objects.filter(name__icontains="max"))
+    assert "pet_name_search" in _plan(Pet.objects.filter(name__search="max"))
 
 
 def test_la_busqueda_completa_usa_los_indices(clients):
