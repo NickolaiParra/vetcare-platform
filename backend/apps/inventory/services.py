@@ -3,7 +3,16 @@
 from django.db import transaction
 from django.db.models import ProtectedError
 
-from .models import InventoryBatch, InventoryItem, PurchaseReceipt, Supplier
+from apps.accounts.models import User
+
+from .models import (
+    ConsumptionOrigin,
+    InventoryBatch,
+    InventoryItem,
+    PurchaseReceipt,
+    StockConsumption,
+    Supplier,
+)
 
 
 class InventoryBusinessRuleError(Exception):
@@ -132,3 +141,54 @@ def create_purchase_receipt(
         ]
     )
     return purchase_receipt_queryset().get(pk=receipt.pk)
+
+
+class InventoryService:
+    @staticmethod
+    @transaction.atomic
+    def deduct(
+        item: InventoryItem,
+        quantity: int,
+        origin: str,
+        consumed_by: User,
+        reference: str = "",
+    ) -> list[StockConsumption]:
+        if quantity <= 0:
+            raise InventoryBusinessRuleError("La cantidad a descontar debe ser mayor que cero.")
+        if origin not in ConsumptionOrigin.values:
+            raise InventoryBusinessRuleError("El origen del consumo no es válido.")
+
+        batches = list(
+            InventoryBatch.objects.select_for_update()
+            .filter(item_id=item.pk)
+            .order_by("expiration_date", "lot_number")
+        )
+        available = sum(batch.quantity_remaining for batch in batches)
+        if available < quantity:
+            raise InventoryBusinessRuleError(
+                f"Stock insuficiente: solicitado {quantity}, disponible {available}."
+            )
+
+        remaining = quantity
+        consumptions = []
+        for batch in batches:
+            if batch.quantity_remaining == 0:
+                continue
+            deducted = min(batch.quantity_remaining, remaining)
+            batch.quantity_remaining -= deducted
+            batch.save(update_fields=["quantity_remaining"])
+            consumptions.append(
+                StockConsumption.objects.create(
+                    item=item,
+                    batch=batch,
+                    quantity=deducted,
+                    origin=origin,
+                    consumed_by=consumed_by,
+                    reference=reference,
+                )
+            )
+            remaining -= deducted
+            if remaining == 0:
+                break
+
+        return consumptions
