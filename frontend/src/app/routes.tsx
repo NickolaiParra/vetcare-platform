@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
+import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { StaffPage } from '../features/staff/StaffPage'
 import { HomePage } from '../pages/HomePage'
 import { OwnerHomePage } from '../pages/OwnerHomePage'
@@ -67,6 +68,13 @@ export const STAFF_ROUTES: AppRoute[] = [
     icon: 'pill',
     roles: [ADMINISTRATOR, ASSISTANT],
     element: <PlaceholderPage title="Farmacia e inventario" description="Stock por lote, alertas y proveedores." />,
+  },
+  {
+    path: '/inventario/recepciones',
+    label: 'Recepción de compras',
+    icon: 'pill',
+    roles: [ADMINISTRATOR],
+    element: <PurchaseReceiptPage />,
   },
   {
     path: '/personal',

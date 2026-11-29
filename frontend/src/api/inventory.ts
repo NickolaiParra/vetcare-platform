@@ -89,6 +89,23 @@ export async function listSuppliers(): Promise<InventoryPage<Supplier>> {
   return data
 }
 
+async function listAll<T>(url: string): Promise<T[]> {
+  const results: T[] = []
+  let page = 1
+  let hasNext = true
+  while (hasNext) {
+    const { data } = await api.get<InventoryPage<T>>(url, { params: { page } })
+    results.push(...data.results)
+    hasNext = data.next !== null
+    page += 1
+  }
+  return results
+}
+
+export async function listAllSuppliers(): Promise<Supplier[]> {
+  return listAll<Supplier>(SUPPLIERS_URL)
+}
+
 export async function getSupplier(id: number): Promise<Supplier> {
   const { data } = await api.get<Supplier>(`${SUPPLIERS_URL}${id}/`)
   return data
@@ -111,6 +128,10 @@ export async function deleteSupplier(id: number): Promise<void> {
 export async function listInventoryItems(): Promise<InventoryPage<InventoryItem>> {
   const { data } = await api.get<InventoryPage<InventoryItem>>(ITEMS_URL)
   return data
+}
+
+export async function listAllInventoryItems(): Promise<InventoryItem[]> {
+  return listAll<InventoryItem>(ITEMS_URL)
 }
 
 export async function getInventoryItem(id: string): Promise<InventoryItem> {
