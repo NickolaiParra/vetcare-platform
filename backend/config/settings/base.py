@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     # Terceros
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
     "corsheaders",
     # Módulos de VetCare
     "apps.common",
@@ -110,6 +111,28 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# Documentación OpenAPI (NFR_30): /api/schema/, /api/docs/ (Swagger UI) y /api/redoc/.
+SPECTACULAR_SETTINGS = {
+    "TITLE": "VetCare API",
+    "DESCRIPTION": (
+        "API del sistema de gestión para clínicas veterinarias VetCare. "
+        "Para probar endpoints protegidos: llama a `POST /api/accounts/login/`, copia el "
+        "`access` de la respuesta y pégalo en **Authorize**. El token dura 5 minutos."
+    ),
+    "VERSION": "0.1.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SCHEMA_PATH_PREFIX": r"/api/",
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SWAGGER_UI_SETTINGS": {"persistAuthorization": True, "displayRequestDuration": True},
+    "TAGS": [
+        {"name": "accounts", "description": "Login, sesión, personal y cuentas de propietarios."},
+        {"name": "clients", "description": "Propietarios, mascotas y especies."},
+        {"name": "inventory", "description": "Proveedores, ítems y recepciones de compra."},
+        {"name": "health", "description": "Estado de la API."},
+    ],
 }
 
 # Tokens JWT (NFR_03). La firma y la expiración se validan en cada petición.

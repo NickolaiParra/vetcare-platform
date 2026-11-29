@@ -68,6 +68,7 @@ docker compose exec api python manage.py createsuperuser
 
 - Frontend: http://localhost:5173
 - API health check: http://localhost:8000/api/health/
+- API documentation (Swagger UI): http://localhost:8000/api/docs/
 - Django admin: http://localhost:8000/admin/
 
 ### Without Docker

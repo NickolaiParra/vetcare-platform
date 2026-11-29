@@ -3,6 +3,7 @@
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import (
     action,
@@ -17,19 +18,30 @@ from . import services
 from .models import RoleName
 from .permissions import HasRole
 from .serializers import (
+    DetailSerializer,
+    ErrorSerializer,
     InvitationActivateSerializer,
+    InvitationSerializer,
     LoginSerializer,
     LogoutSerializer,
     OwnerRegisterSerializer,
     RefreshSerializer,
+    SessionSerializer,
     StaffSerializer,
     StaffWriteSerializer,
+    TokenPairSerializer,
     UserSerializer,
 )
 
 INVALID_CREDENTIALS = "Correo o contraseña incorrectos."
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Iniciar sesión",
+    request=LoginSerializer,
+    responses={200: SessionSerializer, 401: ErrorSerializer, 423: ErrorSerializer},
+)
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -70,6 +82,12 @@ def _session_response(result, http_status=status.HTTP_200_OK) -> Response:
     )
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Autorregistro de propietario",
+    request=OwnerRegisterSerializer,
+    responses={201: SessionSerializer, 400: ErrorSerializer},
+)
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -84,6 +102,11 @@ def register(request):
     return _session_response(result, status.HTTP_201_CREATED)
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Consultar una invitación",
+    responses={200: InvitationSerializer, 400: ErrorSerializer},
+)
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -98,6 +121,12 @@ def invitation(request, token):
     )
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Activar la cuenta de un propietario invitado",
+    request=InvitationActivateSerializer,
+    responses={201: SessionSerializer, 400: ErrorSerializer},
+)
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -112,6 +141,12 @@ def activate_invitation(request, token):
     return _session_response(result, status.HTTP_201_CREATED)
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Invitar a un propietario al portal",
+    request=None,
+    responses={200: DetailSerializer, 400: ErrorSerializer},
+)
 @api_view(["POST"])
 @permission_classes([HasRole(RoleName.RECEPTIONIST, RoleName.ADMINISTRATOR)])
 def invite_owner(request, owner_id):
@@ -126,6 +161,12 @@ def invite_owner(request, owner_id):
     return Response({"detail": f"Invitación enviada a {owner.email}."})
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Renovar el token de acceso",
+    request=RefreshSerializer,
+    responses={200: TokenPairSerializer, 401: ErrorSerializer},
+)
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -144,6 +185,12 @@ def refresh(request):
     return Response({"access": access, "refresh": new_refresh})
 
 
+@extend_schema(
+    tags=["accounts"],
+    summary="Cerrar sesión",
+    request=LogoutSerializer,
+    responses={204: None},
+)
 @api_view(["POST"])
 def logout(request):
     """Cierra la sesión actual y anula su refresh token (FR_10)."""
@@ -157,6 +204,7 @@ def logout(request):
     return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@extend_schema(tags=["accounts"], summary="Usuario actual", responses=UserSerializer)
 @api_view(["GET"])
 def me(request):
     """Datos del usuario autenticado y los roles vigentes en su sesión (BR_04)."""
@@ -171,6 +219,31 @@ def _error(detail: str, code: str, http_status: int, **extra) -> Response:
     return Response({"detail": detail, "code": code, **extra}, status=http_status)
 
 
+@extend_schema_view(
+    list=extend_schema(summary="Listar cuentas del personal"),
+    retrieve=extend_schema(summary="Ver una cuenta del personal"),
+    create=extend_schema(
+        summary="Crear una cuenta del personal",
+        request=StaffWriteSerializer,
+        responses={201: StaffSerializer, 400: ErrorSerializer},
+    ),
+    partial_update=extend_schema(
+        summary="Editar una cuenta del personal",
+        request=StaffWriteSerializer,
+        responses={200: StaffSerializer, 400: ErrorSerializer},
+    ),
+    deactivate=extend_schema(
+        summary="Desactivar una cuenta",
+        request=None,
+        responses={200: StaffSerializer, 400: ErrorSerializer},
+    ),
+    activate=extend_schema(
+        summary="Reactivar una cuenta",
+        request=None,
+        responses={200: StaffSerializer, 400: ErrorSerializer},
+    ),
+)
+@extend_schema(tags=["accounts"])
 class StaffViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
