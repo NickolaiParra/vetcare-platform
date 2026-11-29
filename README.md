@@ -3,6 +3,9 @@
 <p align="center">
   <img src="assets/logo.png" alt="VetCare logo" width="200">
 </p>
+
+[![CI](https://github.com/NickolaiParra/vetcare-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NickolaiParra/vetcare-platform/actions/workflows/ci.yml)
+
 Centralized web platform for veterinary clinics: client and patient records, appointments, hospitalization and pharmacy inventory with role-based access.
 
 ## Modules
