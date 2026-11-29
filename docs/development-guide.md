@@ -134,6 +134,27 @@ Rules:
 - The species (Perro, Gato, Ave, Conejo, Hámster, Reptil) are created by the migration `clients/0002_seed_species.py`. Tests use them with `Species.objects.get(species_name="Perro")` instead of creating them.
 - Listing and searching owners comes with T19.
 
+## Clinical records
+
+The veterinarian records each consultation in a form whose extra fields depend on the patient's species (US_VET_01). Clinical entries are never edited or deleted: a correction creates a new version that points to the previous one (BR_11).
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `GET /api/clinical/consultation-form/?pet=<id>` | Veterinarian, Assistant | | Extra fields of the pet's species and normal ranges of its vital signs. Build the form from this |
+| `POST /api/clinical/consultations/` | Veterinarian | `{"pet", "reason_for_visit", "consultation_date", "weight", "temperature", "heart_rate", "respiratory_rate", "diagnosis", "treatment", "evolution_notes", "surgical_history", "species_details"}` | Only `pet` and `reason_for_visit` are required. Creates version 1, signed by the veterinarian who sends it |
+| `POST /api/clinical/consultations/<id>/correct/` | Veterinarian | Any of the fields above except `pet` | Creates the next version. Fields not sent are copied from the corrected version |
+| `GET /api/clinical/consultations/<id>/` | Veterinarian, Assistant | | One version with all its data and the list of `versions` of that consultation |
+| `GET /api/clinical/pets/<id>/history/` | Veterinarian, Assistant | | Patient data, allergies and previous consultations, newest first, each one in its latest version |
+
+Rules:
+
+- `species_details` only accepts the fields of the pet's species group (`DOG`, `CAT`, `EXOTIC`). The fields, their types and limits, and the normal vital sign ranges per species are defined in `apps/clinical/species_fields.py`. Change them there; the form endpoint and the validation read from it.
+- Vital signs outside the normal range are saved and reported in `out_of_range`, for example `{"temperature": "HIGH"}`. Only impossible values are rejected (`VITAL_LIMITS`, e.g. a temperature of 80 °C).
+- Only the latest version can be corrected. Correcting an older one gets `400` with `code: "business_rule"`. Each version is signed by the veterinarian who wrote it (`veterinarian`).
+- There are no endpoints to edit or delete consultations, and the database protects corrected versions from deletion.
+- Receptionists, administrators and owners cannot see clinical data. The owner's simplified summary (FR_22) is a separate endpoint.
+- Vaccinations (FR_24) come with T39 and prescriptions with T40.
+
 ## Frontend
 
 ```
