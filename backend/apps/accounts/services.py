@@ -327,12 +327,14 @@ def register_owner(
     national_id: str,
     phone: str = "",
     preferred_contact_channel: str | None = None,
+    accept_terms: bool = False,
 ) -> LoginResult:
     """Autorregistro de un propietario: crea su cuenta y su ficha, y abre la sesión.
 
     Si la clínica ya registró a esa persona (misma cédula y mismo correo, sin cuenta), se
     vincula esa ficha en lugar de crear otra.
     """
+    _require_terms(accept_terms)
     Owner = _owner_model()
     email = User.objects.normalize_email(email.strip()).lower()
     national_id = national_id.strip()
@@ -353,6 +355,7 @@ def register_owner(
         last_name=last_name,
         phone=phone,
         roles=[RoleName.OWNER],
+        terms_accepted_at=timezone.now(),
     )
     if owner is None:
         owner = Owner(national_id=national_id, email=email)
@@ -363,6 +366,14 @@ def register_owner(
         owner.preferred_contact_channel = preferred_contact_channel
     owner.save()
     return login(email=email, password=password)
+
+
+def _require_terms(accept_terms: bool) -> None:
+    """La cuenta del portal exige aceptar el tratamiento de datos (Ley 1581 de 2012)."""
+    if not accept_terms:
+        raise BusinessRuleError(
+            "Debes aceptar la política de tratamiento de datos y los términos de uso."
+        )
 
 
 def make_invitation_token(owner) -> str:
@@ -420,8 +431,9 @@ def get_invited_owner(token: str):
 
 
 @transaction.atomic
-def activate_invitation(*, token: str, password: str) -> LoginResult:
+def activate_invitation(*, token: str, password: str, accept_terms: bool = False) -> LoginResult:
     """Crea la cuenta del propietario invitado con la contraseña que elige (FR_02)."""
+    _require_terms(accept_terms)
     Owner = _owner_model()
     owner = get_invited_owner(token)
     owner = Owner.objects.select_for_update().get(pk=owner.pk)
@@ -436,6 +448,7 @@ def activate_invitation(*, token: str, password: str) -> LoginResult:
         last_name=owner.last_name,
         phone=owner.phone,
         roles=[RoleName.OWNER],
+        terms_accepted_at=timezone.now(),
     )
     owner.user = user
     owner.save(update_fields=["user"])

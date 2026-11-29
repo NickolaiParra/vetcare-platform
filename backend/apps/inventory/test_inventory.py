@@ -138,11 +138,14 @@ def test_items_requieren_autenticacion_y_rol_administrador():
     assert APIClient().get(ITEM_URL).status_code == 401
     veterinarian = client_for(make_user("vet@vetcare.co", RoleName.VETERINARIAN))
     assert veterinarian.get(ITEM_URL).status_code == 403
-    assert veterinarian.post(
-        ITEM_URL,
-        {"name": "Amoxicilina", "item_type": InventoryItemType.MEDICINE},
-        format="json",
-    ).status_code == 403
+    assert (
+        veterinarian.post(
+            ITEM_URL,
+            {"name": "Amoxicilina", "item_type": InventoryItemType.MEDICINE},
+            format="json",
+        ).status_code
+        == 403
+    )
 
 
 def test_crear_listar_y_consultar_item(api, supplier):
@@ -273,9 +276,7 @@ def test_recepciones_requieren_autenticacion_y_rol_administrador(supplier):
     assert APIClient().get(RECEIPT_URL).status_code == 401
     veterinarian = client_for(make_user("vet-receipt@vetcare.co", RoleName.VETERINARIAN))
     assert veterinarian.get(RECEIPT_URL).status_code == 403
-    response = veterinarian.post(
-        RECEIPT_URL, {"supplier": supplier.pk}, format="json"
-    )
+    response = veterinarian.post(RECEIPT_URL, {"supplier": supplier.pk}, format="json")
     assert response.status_code == 403
 
 

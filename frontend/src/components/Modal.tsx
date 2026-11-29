@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 
 interface ModalProps {
@@ -19,7 +20,9 @@ export function Modal({ title, onClose, children, footer }: ModalProps) {
     return () => dialog?.close()
   }, [])
 
-  return (
+  // Se monta en <body> para que no herede estilos ni clics del lugar donde se abre
+  // (por ejemplo, un enlace dentro de la etiqueta de una casilla).
+  return createPortal(
     <dialog
       ref={ref}
       className="modal"
@@ -44,6 +47,7 @@ export function Modal({ title, onClose, children, footer }: ModalProps) {
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-footer">{footer}</footer>}
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   )
 }

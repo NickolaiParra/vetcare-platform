@@ -7,6 +7,7 @@ import { useAuthStore } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { Alert } from '../../components/Feedback'
 import { Form, TextField } from '../../components/Form'
+import { PrivacyLink } from '../../components/PrivacyPolicy'
 import logo from '../../logo.png'
 import { EMAIL_PATTERN } from './validation'
 
@@ -87,6 +88,9 @@ export function LoginPage() {
 
         <p className="login-footer">
           ¿No tienes cuenta? <Link to="/registro">Regístrate</Link>
+        </p>
+        <p className="login-footer login-legal">
+          <PrivacyLink />
         </p>
       </main>
     </div>

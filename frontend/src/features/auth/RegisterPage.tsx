@@ -7,6 +7,7 @@ import { useAuthStore } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { Alert } from '../../components/Feedback'
 import { Form, Select, TextField } from '../../components/Form'
+import { TermsCheckbox } from '../../components/PrivacyPolicy'
 import logo from '../../logo.png'
 import { EMAIL_PATTERN, validateNewPassword } from './validation'
 
@@ -28,6 +29,7 @@ function validate(input: Fields): Errors {
   }
   if (!EMAIL_PATTERN.test(input.email.trim())) errors.email = 'Escribe un correo válido.'
   Object.assign(errors, validateNewPassword(input.password, input.password_confirm))
+  if (!input.accept_terms) errors.accept_terms = 'Debes aceptar la política para crear tu cuenta.'
   return errors
 }
 
@@ -44,6 +46,7 @@ export function RegisterPage() {
     preferred_contact_channel: 'EMAIL',
     password: '',
     password_confirm: '',
+    accept_terms: false,
   })
   const [errors, setErrors] = useState<Errors>({})
 
@@ -72,6 +75,7 @@ export function RegisterPage() {
       phone: input.phone.trim(),
       preferred_contact_channel: input.preferred_contact_channel,
       password: input.password,
+      accept_terms: input.accept_terms,
     })
   }
 
@@ -165,6 +169,11 @@ export function RegisterPage() {
               error={errors.password_confirm}
             />
           </div>
+          <TermsCheckbox
+            checked={input.accept_terms}
+            onChange={(checked) => set('accept_terms', checked)}
+            error={errors.accept_terms}
+          />
           <Button type="submit" fullWidth loading={register.isPending}>
             Crear cuenta
           </Button>

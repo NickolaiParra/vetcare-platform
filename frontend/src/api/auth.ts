@@ -29,6 +29,7 @@ export interface OwnerRegistration {
   phone: string
   preferred_contact_channel: 'EMAIL' | 'SMS' | 'WHATSAPP'
   password: string
+  accept_terms: boolean
 }
 
 /** Autorregistro del propietario. Devuelve la sesión ya iniciada. */
@@ -49,10 +50,14 @@ export async function getInvitation(token: string): Promise<Invitation> {
 }
 
 /** Activa la cuenta del propietario invitado. Devuelve la sesión ya iniciada. */
-export async function activateInvitation(token: string, password: string): Promise<LoginResponse> {
+export async function activateInvitation(
+  token: string,
+  password: string,
+  acceptTerms: boolean,
+): Promise<LoginResponse> {
   const { data } = await api.post<LoginResponse>(
     `/accounts/invitations/${encodeURIComponent(token)}/activate/`,
-    { password },
+    { password, accept_terms: acceptTerms },
   )
   return data
 }

@@ -3,6 +3,7 @@ import { OWNER_ROUTES } from '../app/routes'
 import { useMe } from '../auth/hooks'
 import { hasAnyRole } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
+import { PrivacyLink } from '../components/PrivacyPolicy'
 import { Brand, UniversityBadge, UserBox } from './shared'
 
 /** Portal del propietario: menú superior y pie de página, como en el mockup del dashboard. */
@@ -30,6 +31,7 @@ export function OwnerLayout() {
       <footer className="owner-footer">
         <Brand />
         <span>Sistema de gestión para clínicas veterinarias.</span>
+        <PrivacyLink />
         <UniversityBadge />
       </footer>
     </div>

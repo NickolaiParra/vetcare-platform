@@ -92,6 +92,14 @@ class StaffWriteSerializer(serializers.Serializer):
 # --- Cuentas de propietarios ---------------------------------------------------------
 
 
+def _require_terms(value: bool) -> bool:
+    if not value:
+        raise serializers.ValidationError(
+            "Debes aceptar la política de tratamiento de datos y los términos de uso."
+        )
+    return value
+
+
 class OwnerRegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=50)
     last_name = serializers.CharField(max_length=50)
@@ -106,6 +114,10 @@ class OwnerRegisterSerializer(serializers.Serializer):
         choices=ContactChannel.choices, required=False
     )
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    accept_terms = serializers.BooleanField()
+
+    def validate_accept_terms(self, value: bool) -> bool:
+        return _require_terms(value)
 
     def validate_password(self, value: str) -> str:
         return _validate_new_password(value)
@@ -113,6 +125,10 @@ class OwnerRegisterSerializer(serializers.Serializer):
 
 class InvitationActivateSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    accept_terms = serializers.BooleanField()
+
+    def validate_accept_terms(self, value: bool) -> bool:
+        return _require_terms(value)
 
     def validate_password(self, value: str) -> str:
         return _validate_new_password(value)
