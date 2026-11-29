@@ -242,11 +242,6 @@ def test_ver_propietario_con_sus_mascotas(api, owner, perro):
     assert [pet["name"] for pet in response.json()["pets"]] == ["Max"]
 
 
-def test_el_listado_de_propietarios_no_existe_aun(api):
-    # La búsqueda y el listado llegan con T19.
-    assert api.get(OWNERS).status_code == 405
-
-
 def test_listar_especies_sembradas(api):
     response = api.get(SPECIES)
     assert response.status_code == 200

@@ -3,6 +3,7 @@
 Solo validan la entrada, llaman a services y responden.
 """
 
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -44,16 +45,33 @@ class SpeciesViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     pagination_class = None
 
 
-class OwnerViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    """Registro de propietarios y de sus mascotas (FR_16, FR_18, BR_08, BR_09).
+@extend_schema_view(
+    list=extend_schema(
+        summary="Buscar propietarios y pacientes",
+        parameters=[
+            OpenApiParameter(
+                "search",
+                str,
+                description=(
+                    "Nombre, apellido, cédula o nombre de mascota. Con varias palabras, "
+                    "cada una debe coincidir con alguno de esos campos."
+                ),
+            )
+        ],
+    ),
+)
+class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """Registro y búsqueda de propietarios y sus mascotas (FR_16, FR_18, FR_25, BR_08, BR_09).
 
-    El listado y la búsqueda llegan con T19.
+    Búsqueda: ``?search=`` por nombre, apellido, cédula o nombre de mascota.
     """
 
     permission_classes = [HasRole(*REGISTRATION_ROLES)]
     serializer_class = OwnerSerializer
 
     def get_queryset(self):
+        if self.action == "list":
+            return services.search_owners(self.request.query_params.get("search", ""))
         return services.owner_detail_queryset()
 
     def create(self, request):
