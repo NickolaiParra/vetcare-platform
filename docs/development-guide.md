@@ -15,6 +15,18 @@ Each app in `backend/apps/` follows the same layers:
 
 Views must not contain business logic; put it in `services.py`.
 
+## API documentation (OpenAPI)
+
+The API documents itself with `drf-spectacular`:
+
+- Swagger UI: http://localhost:8000/api/docs/ (try endpoints from the browser)
+- ReDoc: http://localhost:8000/api/redoc/
+- OpenAPI schema (YAML): http://localhost:8000/api/schema/
+
+To call protected endpoints in Swagger UI, run `POST /api/accounts/login/`, copy `access` and paste it in **Authorize**.
+
+ViewSets with a `serializer_class` are documented automatically. Function views (`@api_view`) need `@extend_schema(request=..., responses=...)`. The test `apps/common/test_openapi.py` fails if any endpoint produces a warning, so CI catches undocumented endpoints.
+
 ## Role-based permissions (RBAC)
 
 Every endpoint must declare which roles can use it, with the classes in `backend/apps/accounts/permissions.py`. Access is granted if **any** of the user's roles is allowed. Anonymous users, inactive users and users without an allowed role get 401/403.
