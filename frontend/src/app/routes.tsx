@@ -72,7 +72,7 @@ export const STAFF_ROUTES: AppRoute[] = [
   {
     path: '/inventario/recepciones',
     label: 'Recepción de compras',
-    icon: 'pill',
+    icon: 'bag',
     roles: [ADMINISTRATOR],
     element: <PurchaseReceiptPage />,
   },
