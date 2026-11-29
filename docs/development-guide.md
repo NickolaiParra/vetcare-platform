@@ -91,16 +91,17 @@ Pet owners get their portal account in one of two ways. Both create the user wit
 
 | Endpoint | Who | Body | Notes |
 |---|---|---|---|
-| `POST /api/accounts/register/` | Anyone | `{"first_name", "last_name", "national_id", "email", "phone", "preferred_contact_channel", "password"}` | Self-registration. If the clinic already registered that `national_id` with the same email and no account, that record is linked instead of creating a new one |
+| `POST /api/accounts/register/` | Anyone | `{"first_name", "last_name", "national_id", "email", "phone", "preferred_contact_channel", "password", "accept_terms"}` | Self-registration. If the clinic already registered that `national_id` with the same email and no account, that record is linked instead of creating a new one |
 | `POST /api/accounts/owners/<owner_id>/invite/` | Receptionist, Administrator | | Emails the owner a link `FRONTEND_URL/activar/<token>` |
 | `GET /api/accounts/invitations/<token>/` | Anyone | | Name and email of a valid invitation |
-| `POST /api/accounts/invitations/<token>/activate/` | Anyone | `{"password"}` | Creates the account with the email the clinic registered |
+| `POST /api/accounts/invitations/<token>/activate/` | Anyone | `{"password", "accept_terms"}` | Creates the account with the email the clinic registered |
 
 Rules:
 
 - The invitation token is signed (no table), expires after `OWNER_INVITATION_HOURS` (72) and works once: after activation the owner already has an account.
 - In development emails are printed to the console: `docker compose logs api`. To send an invitation without the receptionist screen: `docker compose exec api python manage.py invite_owner <national_id>`.
 - `FRONTEND_URL` (in `.env`) is the base of the links sent by email.
+- Both require `accept_terms: true` (personal data policy, Colombian Law 1581 of 2012); the acceptance date is stored in `user.terms_accepted_at`. The policy text lives in `frontend/src/components/PrivacyPolicy.tsx`.
 
 ## Owners and pets
 

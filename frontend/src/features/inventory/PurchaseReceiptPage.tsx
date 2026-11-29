@@ -181,7 +181,11 @@ export function PurchaseReceiptPage() {
             <Select
               label="Proveedor"
               options={supplierOptions}
-              placeholder="Selecciona un proveedor"
+              placeholder={
+                suppliers.data && supplierOptions.length === 0
+                  ? 'No hay proveedores registrados'
+                  : 'Selecciona un proveedor'
+              }
               value={supplierId}
               onChange={(event) => {
                 setSupplierId(event.target.value)
@@ -218,12 +222,23 @@ export function PurchaseReceiptPage() {
           }
         >
           {errors.items && <Alert tone="error">{errors.items}</Alert>}
+          {supplierId && items.data && itemOptions.length === 0 && (
+            <Alert tone="info">
+              Este proveedor no tiene ítems activos. Créalos primero y vincúlalos a este proveedor.
+            </Alert>
+          )}
           {lines.map((line, index) => (
             <div className="form-row" key={index}>
               <Select
                 label="Ítem"
                 options={itemOptions}
-                placeholder={supplierId ? 'Selecciona un ítem' : 'Selecciona primero un proveedor'}
+                placeholder={
+                  !supplierId
+                    ? 'Selecciona primero un proveedor'
+                    : itemOptions.length === 0
+                      ? 'Sin ítems para este proveedor'
+                      : 'Selecciona un ítem'
+                }
                 value={line.item}
                 onChange={(event) => updateLine(index, 'item', event.target.value)}
                 disabled={!supplierId || items.isPending}

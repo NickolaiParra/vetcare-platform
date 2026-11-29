@@ -5,7 +5,7 @@ import { useMe } from '../auth/hooks'
 import { hasAnyRole } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
 import { Icon } from '../components/Icon'
-import { Brand, UserBox } from './shared'
+import { Brand, UniversityBadge, UserBox } from './shared'
 
 const today = () => {
   const text = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).format(
@@ -45,7 +45,7 @@ export function StaffLayout() {
         </div>
         <nav className="sidebar-nav">
           {items.map((item) => (
-            <NavLink key={item.path} to={item.path} className="nav-item">
+            <NavLink key={item.path} to={item.path} end className="nav-item">
               <Icon name={item.icon} />
               <span>{item.label}</span>
             </NavLink>
@@ -65,6 +65,7 @@ export function StaffLayout() {
           >
             <Icon name="menu" />
           </button>
+          <UniversityBadge />
           <span className="topbar-date">{today()}</span>
         </header>
         <main className="page">

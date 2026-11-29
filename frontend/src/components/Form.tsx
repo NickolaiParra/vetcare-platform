@@ -1,4 +1,4 @@
-import { useId, type FormHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { useId, useState, type FormHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { Icon } from './Icon'
 
 /** Formulario con espaciado estándar. Evita la validación nativa del navegador para mostrar mensajes propios. */
@@ -42,18 +42,39 @@ interface TextFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   hint?: string
 }
 
-export function TextField({ label, error, hint, className = '', ...rest }: TextFieldProps) {
+export function TextField({ label, error, hint, className = '', type, ...rest }: TextFieldProps) {
+  const [visible, setVisible] = useState(false)
+  const isPassword = type === 'password'
   return (
     <Field label={label} error={error} hint={hint}>
-      {({ id, describedBy, invalid }) => (
-        <input
-          id={id}
-          className={`input ${className}`}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-          {...rest}
-        />
-      )}
+      {({ id, describedBy, invalid }) => {
+        const input = (
+          <input
+            id={id}
+            type={isPassword && visible ? 'text' : type}
+            className={`input ${isPassword ? 'input-with-action' : ''} ${className}`}
+            aria-invalid={invalid}
+            aria-describedby={describedBy}
+            {...rest}
+          />
+        )
+        if (!isPassword) return input
+        return (
+          <div className="input-wrap">
+            {input}
+            <button
+              type="button"
+              className="input-action"
+              onClick={() => setVisible((value) => !value)}
+              aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              aria-pressed={visible}
+              title={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            >
+              <Icon name={visible ? 'eyeOff' : 'eye'} size={18} />
+            </button>
+          </div>
+        )
+      }}
     </Field>
   )
 }

@@ -32,6 +32,7 @@ def registration(**overrides):
         "phone": "3001234567",
         "preferred_contact_channel": ContactChannel.WHATSAPP,
         "password": PASSWORD,
+        "accept_terms": True,
     }
     return {**data, **overrides}
 
@@ -77,7 +78,9 @@ def test_autorregistro_luego_puede_iniciar_sesion(api):
 def test_autorregistro_valida_campos(api):
     response = api.post(REGISTER, {}, format="json")
     assert response.status_code == 400
-    assert {"first_name", "last_name", "national_id", "email", "password"} <= set(response.json())
+    assert {"first_name", "last_name", "national_id", "email", "password", "accept_terms"} <= set(
+        response.json()
+    )
 
 
 def test_autorregistro_valida_contrasena(api):
@@ -136,7 +139,9 @@ def test_activar_invitacion_crea_la_cuenta(api, registered_owner):
     assert info == {"first_name": "Carlos", "last_name": "Gómez", "email": "carlos@correo.co"}
 
     response = api.post(
-        f"/api/accounts/invitations/{token}/activate/", {"password": PASSWORD}, format="json"
+        f"/api/accounts/invitations/{token}/activate/",
+        {"password": PASSWORD, "accept_terms": True},
+        format="json",
     )
     assert response.status_code == 201
     assert response.json()["user"]["roles"] == ["OWNER"]
@@ -148,9 +153,9 @@ def test_invitacion_solo_sirve_una_vez(api, registered_owner):
     services.send_owner_invitation(registered_owner)
     token = token_from_mail()
     url = f"/api/accounts/invitations/{token}/activate/"
-    api.post(url, {"password": PASSWORD}, format="json")
+    api.post(url, {"password": PASSWORD, "accept_terms": True}, format="json")
 
-    again = api.post(url, {"password": PASSWORD}, format="json")
+    again = api.post(url, {"password": PASSWORD, "accept_terms": True}, format="json")
     assert again.status_code == 400
     assert "ya se usó" in again.json()["detail"]
     assert api.get(f"/api/accounts/invitations/{token}/").status_code == 400
@@ -200,3 +205,28 @@ def test_comando_invite_owner(registered_owner, capsys):
     assert len(mail.outbox) == 1
     with pytest.raises(CommandError):
         call_command("invite_owner", "000")
+
+
+# --- Política de tratamiento de datos (Ley 1581 de 2012) -----------------------------
+
+
+def test_registro_exige_aceptar_la_politica(api):
+    response = api.post(REGISTER, registration(accept_terms=False), format="json")
+    assert response.status_code == 400
+    assert "accept_terms" in response.json()
+    assert not User.objects.exists()
+
+
+def test_registro_guarda_la_fecha_de_aceptacion(api):
+    api.post(REGISTER, registration(), format="json")
+    assert User.objects.get(email="emma@correo.co").terms_accepted_at is not None
+
+
+def test_activacion_exige_aceptar_la_politica(api, registered_owner):
+    services.send_owner_invitation(registered_owner)
+    url = f"/api/accounts/invitations/{token_from_mail()}/activate/"
+    assert api.post(url, {"password": PASSWORD}, format="json").status_code == 400
+    response = api.post(url, {"password": PASSWORD, "accept_terms": True}, format="json")
+    assert response.status_code == 201
+    registered_owner.refresh_from_db()
+    assert registered_owner.user.terms_accepted_at is not None

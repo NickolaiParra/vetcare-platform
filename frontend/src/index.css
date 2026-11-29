@@ -80,6 +80,37 @@ a {
   color: var(--text);
   letter-spacing: -0.01em;
 }
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.brand-logo {
+  object-fit: contain;
+  border-radius: 8px;
+}
+.brand-logo-md {
+  width: 42px;
+  height: 42px;
+}
+.brand-logo-lg {
+  width: 44px;
+  height: 44px;
+}
+.university {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-right: auto;
+}
+.university-logo {
+  height: 42px;
+  width: auto;
+}
+.owner-footer .university {
+  margin-left: auto;
+  margin-right: 0;
+}
 .brand-md {
   font-size: 1.75rem;
 }
@@ -233,6 +264,31 @@ a {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
+.input-wrap {
+  position: relative;
+}
+.input-with-action {
+  padding-right: 3rem;
+}
+.input-action {
+  position: absolute;
+  top: 50%;
+  right: 0.4rem;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.input-action:hover {
+  color: var(--text);
+  background: rgba(31, 64, 112, 0.06);
+}
 .select-wrap {
   position: relative;
 }
@@ -288,8 +344,10 @@ a {
   backdrop-filter: blur(12px);
   padding: 1.5rem;
 }
-.card + .card {
-  margin-top: 1.25rem;
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
 }
 .card-header {
   display: flex;
@@ -615,6 +673,13 @@ a {
 /* ===== Contenido de las páginas ===== */
 .page {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+/* Un formulario de página que agrupa varias tarjetas usa el mismo espacio que la página. */
+.page > .form {
+  gap: 1.25rem;
 }
 .page-header {
   display: flex;
@@ -622,7 +687,7 @@ a {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 1rem;
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.25rem;
 }
 .page-title {
   font-family: var(--font-display);
@@ -643,7 +708,6 @@ a {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 1rem;
-  margin-bottom: 1.25rem;
 }
 .shortcut {
   display: flex;
@@ -756,6 +820,52 @@ a {
   font-size: 0.88rem;
 }
 
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.terms-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.terms-check input {
+  margin-top: 0.2rem;
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.login-legal {
+  margin-top: -0.5rem;
+  font-size: 0.85rem;
+}
+.policy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+.policy h3 {
+  margin: 0.6rem 0 0;
+  font-size: 1rem;
+}
+.policy ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
 /* ===== Modal ===== */
 .modal {
   width: min(640px, calc(100vw - 2rem));
@@ -838,7 +948,6 @@ a {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr;
   gap: 1rem;
-  margin-bottom: 1.25rem;
 }
 .cell-stack {
   display: flex;
@@ -863,10 +972,8 @@ a {
   align-items: center;
   justify-content: flex-end;
   gap: 0.75rem;
-  margin-top: 1rem;
 }
 .page-notice {
-  margin-bottom: 1rem;
 }
 
 /* ===== Pantallas pequeñas ===== */
@@ -892,6 +999,12 @@ a {
   .sidebar-close,
   .menu-toggle {
     display: inline-grid;
+  }
+  .topbar .menu-toggle {
+    margin-right: 0;
+  }
+  .topbar-date {
+    display: none;
   }
   .backdrop {
     display: block;

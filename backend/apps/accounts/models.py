@@ -48,6 +48,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     failed_login_attempts = models.PositiveIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+    # Fecha en que aceptó la política de tratamiento de datos (Ley 1581 de 2012).
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
 
     roles = models.ManyToManyField(Role, through="UserRole", related_name="users", blank=True)
 

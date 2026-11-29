@@ -7,6 +7,7 @@ import { useAuthStore } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { Alert, Spinner } from '../../components/Feedback'
 import { Form, TextField } from '../../components/Form'
+import { TermsCheckbox } from '../../components/PrivacyPolicy'
 import logo from '../../logo.png'
 import { validateNewPassword } from './validation'
 
@@ -17,11 +18,16 @@ export function ActivatePage() {
   const setSession = useAuthStore((state) => state.setSession)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [errors, setErrors] = useState<{ password?: string; password_confirm?: string }>({})
+  const [acceptTerms, setAcceptTerms] = useState(false)
+  const [errors, setErrors] = useState<{
+    password?: string
+    password_confirm?: string
+    accept_terms?: string
+  }>({})
 
   const invitation = useQuery({ queryKey: ['invitation', token], queryFn: () => getInvitation(token) })
   const activate = useMutation({
-    mutationFn: () => activateInvitation(token, password),
+    mutationFn: () => activateInvitation(token, password, acceptTerms),
     onSuccess: (session) => {
       setSession(session)
       navigate('/portal', { replace: true })
@@ -31,7 +37,8 @@ export function ActivatePage() {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
-    const found = validateNewPassword(password, confirm)
+    const found: typeof errors = validateNewPassword(password, confirm)
+    if (!acceptTerms) found.accept_terms = 'Debes aceptar la política para activar tu cuenta.'
     setErrors(found)
     if (Object.keys(found).length === 0) activate.mutate()
   }
@@ -84,6 +91,7 @@ export function ActivatePage() {
                 onChange={(event) => setConfirm(event.target.value)}
                 error={errors.password_confirm}
               />
+              <TermsCheckbox checked={acceptTerms} onChange={setAcceptTerms} error={errors.accept_terms} />
               <Button type="submit" fullWidth loading={activate.isPending}>
                 Activar cuenta
               </Button>
