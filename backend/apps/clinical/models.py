@@ -1,1 +1,109 @@
-"""Modelos del módulo Historia clínica. Pendiente: Carlos (T08)."""
+"""Historia clínica y bitácora de auditoría (modelo relacional del Workshop 2).
+
+Las entradas clínicas no se borran. Una corrección se guarda como una versión nueva que
+apunta a la anterior (BR_11, NFR_21, NFR_22). Cada consulta o cambio de una historia queda
+en la bitácora con el usuario, la acción y la fecha (BR_12, NFR_20).
+"""
+
+import uuid
+
+from django.conf import settings
+from django.db import models
+from django.db.models import F, Q
+from django.utils import timezone
+
+from apps.clients.models import Pet
+
+
+class ConsultationRecord(models.Model):
+    id = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False, db_column="consultation_record_id"
+    )
+    pet = models.ForeignKey(
+        Pet, on_delete=models.PROTECT, related_name="consultation_records", db_column="pet_id"
+    )
+    veterinarian = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="consultation_records",
+        db_column="veterinarian_id",
+    )
+    version = models.PositiveIntegerField(default=1)
+    # Versión que esta fila corrige. Una versión solo puede corregirse una vez, así el
+    # historial de una consulta es una cadena: v1 → v2 → v3.
+    previous_version = models.OneToOneField(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="next_version",
+        db_column="previous_version_id",
+    )
+    consultation_date = models.DateTimeField(default=timezone.now)
+    reason_for_visit = models.TextField()
+    weight = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    temperature = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    heart_rate = models.PositiveIntegerField(null=True, blank=True)
+    respiratory_rate = models.PositiveIntegerField(null=True, blank=True)
+    diagnosis = models.TextField(blank=True)
+    treatment = models.TextField(blank=True)
+    # Notas internas: el propietario no las ve en el portal (BR_13).
+    evolution_notes = models.TextField(blank=True)
+    surgical_history = models.TextField(blank=True)
+    # Campos propios de la especie del paciente (BR_10), por ejemplo el plumaje de un ave.
+    species_details = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "consultation_record"
+        ordering = ["-consultation_date", "-version"]
+        verbose_name = "historia clínica"
+        verbose_name_plural = "historias clínicas"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(version=1, previous_version__isnull=True)
+                | Q(version__gt=1, previous_version__isnull=False),
+                name="consultation_version_matches_previous",
+            ),
+            models.CheckConstraint(
+                condition=~Q(previous_version=F("id")),
+                name="consultation_not_own_previous_version",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.pet.name} · {self.consultation_date:%Y-%m-%d} · v{self.version}"
+
+
+class AuditAction(models.TextChoices):
+    VIEW = "VIEW", "Consulta"
+    CREATE = "CREATE", "Creación"
+    CORRECT = "CORRECT", "Corrección"
+
+
+class AuditLog(models.Model):
+    id = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False, db_column="audit_log_id"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="audit_logs",
+        db_column="user_id",
+    )
+    consultation_record = models.ForeignKey(
+        ConsultationRecord,
+        on_delete=models.PROTECT,
+        related_name="audit_logs",
+        db_column="consultation_record_id",
+    )
+    action = models.CharField(max_length=10, choices=AuditAction.choices)
+    performed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "audit_log"
+        ordering = ["-performed_at"]
+        verbose_name = "registro de auditoría"
+        verbose_name_plural = "bitácora de auditoría"
+
+    def __str__(self) -> str:
+        return f"{self.user} · {self.get_action_display()} · {self.performed_at:%Y-%m-%d %H:%M}"
