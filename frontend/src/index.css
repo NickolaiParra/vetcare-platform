@@ -90,8 +90,8 @@ a {
   border-radius: 8px;
 }
 .brand-logo-md {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
 }
 .brand-logo-lg {
   width: 44px;
@@ -106,14 +106,6 @@ a {
 .university-logo {
   height: 42px;
   width: auto;
-}
-.university-campus {
-  padding-left: 0.75rem;
-  border-left: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
 }
 .owner-footer .university {
   margin-left: auto;
@@ -271,6 +263,31 @@ a {
 .field-hint {
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+.input-wrap {
+  position: relative;
+}
+.input-with-action {
+  padding-right: 3rem;
+}
+.input-action {
+  position: absolute;
+  top: 50%;
+  right: 0.4rem;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.input-action:hover {
+  color: var(--text);
+  background: rgba(31, 64, 112, 0.06);
 }
 .select-wrap {
   position: relative;

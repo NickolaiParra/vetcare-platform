@@ -29,7 +29,6 @@ export function OwnerLayout() {
         <Outlet />
       </main>
       <footer className="owner-footer">
-        <Brand />
         <span>Sistema de gestión para clínicas veterinarias.</span>
         <PrivacyLink />
         <UniversityBadge />

@@ -16,12 +16,11 @@ export function Brand({ size = 'md' }: { size?: 'md' | 'lg' }) {
   )
 }
 
-/** Escudo y nombre de la Universidad Nacional de Colombia, sede Bogotá. */
+/** Escudo de la Universidad Nacional de Colombia. */
 export function UniversityBadge() {
   return (
     <span className="university">
       <img src={unal} alt="Universidad Nacional de Colombia" className="university-logo" />
-      <span className="university-campus">Sede Bogotá</span>
     </span>
   )
 }
