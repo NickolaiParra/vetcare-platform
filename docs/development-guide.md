@@ -102,6 +102,25 @@ Rules:
 - In development emails are printed to the console: `docker compose logs api`. To send an invitation without the receptionist screen: `docker compose exec api python manage.py invite_owner <national_id>`.
 - `FRONTEND_URL` (in `.env`) is the base of the links sent by email.
 
+## Owners and pets
+
+Reception registers owners and their pets (US_RECEPTIONIST_01). Registering an owner does not create a portal account; to give them one, send the invitation described above.
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `POST /api/clients/owners/` | Receptionist, Administrator | `{"national_id", "first_name", "last_name", "email", "phone", "address", "preferred_contact_channel", "pets": [...]}` | `pets` is optional; each item has the pet fields below. Everything is saved together: if one pet is invalid, nothing is saved |
+| `GET /api/clients/owners/<id>/` | Receptionist, Administrator | | Owner with their pets |
+| `POST /api/clients/owners/<id>/pets/` | Receptionist, Administrator | `{"species", "name", "breed", "date_of_birth", "gender", "current_weight", "allergies"}` | Links a new pet to an existing owner. `species` is the id from the species list |
+| `GET /api/clients/species/` | Any staff role | | Species the clinic treats (not paginated) |
+
+Rules:
+
+- `national_id` is unique: a second owner with the same one gets `400` with `code: "business_rule"`.
+- `preferred_contact_channel` is `EMAIL` (default), `SMS` or `WHATSAPP`. `EMAIL` needs an email; `SMS` and `WHATSAPP` need a phone.
+- A pet's `date_of_birth` cannot be in the future and its `current_weight` must be greater than zero.
+- The species (Perro, Gato, Ave, Conejo, Hámster, Reptil) are created by the migration `clients/0002_seed_species.py`. Tests use them with `Species.objects.get(species_name="Perro")` instead of creating them.
+- Listing and searching owners comes with T19.
+
 ## Frontend
 
 ```
