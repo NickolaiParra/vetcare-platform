@@ -28,7 +28,9 @@ class InventoryItemSerializer(serializers.ModelSerializer):
 
 
 class PurchaseReceiptItemInputSerializer(serializers.Serializer):
-    item = serializers.PrimaryKeyRelatedField(queryset=InventoryItem.objects.filter(is_active=True))
+    item = serializers.PrimaryKeyRelatedField(
+        queryset=InventoryItem.objects.filter(is_active=True)
+    )
     lot_number = serializers.CharField(max_length=100)
     expiration_date = serializers.DateField()
     quantity_received = serializers.IntegerField(min_value=1)

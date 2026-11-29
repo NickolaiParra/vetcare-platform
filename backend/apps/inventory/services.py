@@ -75,8 +75,9 @@ def delete_inventory_item(item: InventoryItem) -> None:
 
 
 def purchase_receipt_queryset():
-    return PurchaseReceipt.objects.select_related("supplier", "received_by").prefetch_related(
-        "batches__item"
+    return (
+        PurchaseReceipt.objects.select_related("supplier", "received_by")
+        .prefetch_related("batches__item")
     )
 
 
@@ -103,11 +104,12 @@ def create_purchase_receipt(
                 "Todos los ítems deben pertenecer al proveedor de la recepción."
             )
         lot_key = (item.pk, lot_number)
-        if (
-            lot_key in seen_lots
-            or InventoryBatch.objects.filter(item=item, lot_number=lot_number).exists()
-        ):
-            raise InventoryBusinessRuleError("El número de lote ya está registrado para este ítem.")
+        if lot_key in seen_lots or InventoryBatch.objects.filter(
+            item=item, lot_number=lot_number
+        ).exists():
+            raise InventoryBusinessRuleError(
+                "El número de lote ya está registrado para este ítem."
+            )
         seen_lots.add(lot_key)
 
     receipt = PurchaseReceipt.objects.create(
