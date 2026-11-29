@@ -96,3 +96,45 @@ export function Select({ label, options, placeholder, error, hint, className = '
     </Field>
   )
 }
+
+interface CheckboxGroupProps {
+  label: string
+  options: SelectOption[]
+  value: string[]
+  onChange: (value: string[]) => void
+  error?: string
+  hint?: string
+}
+
+/** Selección múltiple con casillas (por ejemplo, los roles de un usuario). */
+export function CheckboxGroup({ label, options, value, onChange, error, hint }: CheckboxGroupProps) {
+  const id = useId()
+  const messageId = `${id}-msg`
+  const toggle = (option: string) =>
+    onChange(value.includes(option) ? value.filter((item) => item !== option) : [...value, option])
+  return (
+    <fieldset
+      className={`field checkbox-group ${error ? 'field-invalid' : ''}`}
+      aria-describedby={error || hint ? messageId : undefined}
+    >
+      <legend className="field-label">{label}</legend>
+      <div className="checkbox-options">
+        {options.map((option) => (
+          <label key={option.value} className="checkbox">
+            <input
+              type="checkbox"
+              checked={value.includes(option.value)}
+              onChange={() => toggle(option.value)}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+      {(error || hint) && (
+        <p id={messageId} className={error ? 'field-error' : 'field-hint'}>
+          {error ?? hint}
+        </p>
+      )}
+    </fieldset>
+  )
+}

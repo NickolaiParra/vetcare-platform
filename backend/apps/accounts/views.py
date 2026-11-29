@@ -1,13 +1,28 @@
 """Endpoints de cuentas: login, refresh, logout y datos del usuario actual."""
 
+from django.db.models import Q
 from django.utils import timezone
-from rest_framework import status
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import (
+    action,
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from . import services
-from .serializers import LoginSerializer, LogoutSerializer, RefreshSerializer, UserSerializer
+from .models import RoleName
+from .permissions import HasRole
+from .serializers import (
+    LoginSerializer,
+    LogoutSerializer,
+    RefreshSerializer,
+    StaffSerializer,
+    StaffWriteSerializer,
+    UserSerializer,
+)
 
 INVALID_CREDENTIALS = "Correo o contraseña incorrectos."
 
@@ -74,9 +89,78 @@ def logout(request):
 
 @api_view(["GET"])
 def me(request):
-    """Datos del usuario autenticado y sus roles."""
-    return Response(UserSerializer(request.user).data)
+    """Datos del usuario autenticado y los roles vigentes en su sesión (BR_04)."""
+    data = UserSerializer(request.user).data
+    session_roles = getattr(request, "session_roles", None)
+    if session_roles is not None:
+        data["roles"] = sorted(session_roles)
+    return Response(data)
 
 
 def _error(detail: str, code: str, http_status: int, **extra) -> Response:
     return Response({"detail": detail, "code": code, **extra}, status=http_status)
+
+
+class StaffViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Gestión de cuentas del personal y sus roles. Solo para administradores (BR_02).
+
+    No hay borrado: las cuentas se desactivan para conservar su historial (FR_14).
+    Filtros del listado: ``?search=`` (nombre o correo), ``?role=``, ``?is_active=true|false``.
+    """
+
+    permission_classes = [HasRole(RoleName.ADMINISTRATOR)]
+    serializer_class = StaffSerializer
+
+    def get_queryset(self):
+        queryset = services.staff_queryset()
+        params = self.request.query_params
+        if search := params.get("search", "").strip():
+            queryset = queryset.filter(
+                Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+                | Q(email__icontains=search)
+            )
+        if role := params.get("role"):
+            queryset = queryset.filter(roles__role_name=role)
+        if (active := params.get("is_active")) in ("true", "false"):
+            queryset = queryset.filter(is_active=active == "true")
+        return queryset
+
+    def create(self, request):
+        data = StaffWriteSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            user = services.create_staff(**data.validated_data)
+        except services.BusinessRuleError as exc:
+            return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+        return Response(StaffSerializer(user).data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, pk=None):
+        user = self.get_object()
+        data = StaffWriteSerializer(data=request.data, creating=False)
+        data.is_valid(raise_exception=True)
+        try:
+            user = services.update_staff(user, acting_user=request.user, **data.validated_data)
+        except services.BusinessRuleError as exc:
+            return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+        return Response(StaffSerializer(user).data)
+
+    @action(detail=True, methods=["post"])
+    def deactivate(self, request, pk=None):
+        return self._set_active(active=False)
+
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        return self._set_active(active=True)
+
+    def _set_active(self, *, active: bool):
+        user = self.get_object()
+        try:
+            user = services.set_staff_active(user, active=active, acting_user=self.request.user)
+        except services.BusinessRuleError as exc:
+            return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+        return Response(StaffSerializer(user).data)

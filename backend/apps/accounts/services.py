@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Role, User, UserSession
+from .models import Role, RoleName, User, UserSession
 
 SESSION_CLAIM = "session_id"
 
@@ -101,7 +101,12 @@ def login(*, email: str, password: str) -> LoginResult:
             user.locked_until = None
             user.last_login = now
             user.save(update_fields=["failed_login_attempts", "locked_until", "last_login"])
-            session = UserSession.objects.create(user=user, created_at=now, last_activity=now)
+            session = UserSession.objects.create(
+                user=user,
+                created_at=now,
+                last_activity=now,
+                roles=sorted(user.role_names),
+            )
     # Se lanza fuera de la transacción para que el intento fallido quede guardado.
     if error is not None:
         raise error
@@ -180,3 +185,119 @@ def _end(session: UserSession, reason: str, now: datetime) -> None:
     session.ended_at = now
     session.end_reason = reason
     session.save(update_fields=["ended_at", "end_reason"])
+
+
+# --- Gestión del personal (FR_12–FR_15, BR_02–BR_04) ---------------------------------
+
+STAFF_ROLES = frozenset(
+    {RoleName.ADMINISTRATOR, RoleName.VETERINARIAN, RoleName.RECEPTIONIST, RoleName.ASSISTANT}
+)
+
+
+class BusinessRuleError(Exception):
+    """Una regla de negocio impide la operación. El mensaje se muestra al usuario."""
+
+
+def staff_queryset():
+    """Cuentas del personal: usuarios con al menos un rol distinto de propietario."""
+    return (
+        User.objects.filter(roles__role_name__in=STAFF_ROLES)
+        .distinct()
+        .prefetch_related("roles")
+        .order_by("last_name", "first_name")
+    )
+
+
+def _check_roles(role_names: Iterable[str]) -> set[str]:
+    names = set(role_names)
+    if not names & STAFF_ROLES:
+        raise BusinessRuleError("Una cuenta del personal necesita al menos un rol de la clínica.")
+    return names
+
+
+def _other_active_admins(user: User) -> bool:
+    return (
+        User.objects.filter(is_active=True, roles__role_name=RoleName.ADMINISTRATOR)
+        .exclude(pk=user.pk)
+        .exists()
+    )
+
+
+@transaction.atomic
+def create_staff(
+    *,
+    email: str,
+    password: str,
+    first_name: str,
+    last_name: str,
+    roles: Iterable[str],
+    phone: str = "",
+) -> User:
+    """Crea una cuenta del personal con uno o varios roles (FR_12, BR_01)."""
+    names = _check_roles(roles)
+    if User.objects.filter(email__iexact=email.strip()).exists():
+        raise BusinessRuleError("Ya existe una cuenta con ese correo.")
+    return create_user(
+        email=email.strip(),
+        password=password,
+        first_name=first_name,
+        last_name=last_name,
+        phone=phone,
+        roles=names,
+    )
+
+
+@transaction.atomic
+def update_staff(user: User, *, acting_user: User, **data) -> User:
+    """Edita datos y roles de una cuenta del personal (FR_13).
+
+    Los roles nuevos rigen desde el siguiente login del usuario (BR_04, FR_15).
+    """
+    roles = data.pop("roles", None)
+    password = data.pop("password", None)
+    email = data.pop("email", None)
+
+    if email is not None:
+        email = email.strip()
+        if User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+            raise BusinessRuleError("Ya existe una cuenta con ese correo.")
+        user.email = User.objects.normalize_email(email).lower()
+
+    if roles is not None:
+        names = _check_roles(roles)
+        losing_admin = RoleName.ADMINISTRATOR in user.role_names and (
+            RoleName.ADMINISTRATOR not in names
+        )
+        if losing_admin and user.pk == acting_user.pk:
+            raise BusinessRuleError("No puedes quitarte a ti mismo el rol de administrador.")
+        if losing_admin and user.is_active and not _other_active_admins(user):
+            raise BusinessRuleError("La clínica debe tener al menos un administrador activo.")
+        set_roles(user, names)
+
+    for field in ("first_name", "last_name", "phone"):
+        if field in data:
+            setattr(user, field, data[field])
+    if password:
+        user.set_password(password)
+    user.save()
+    return user
+
+
+@transaction.atomic
+def set_staff_active(user: User, *, active: bool, acting_user: User) -> User:
+    """Activa o desactiva una cuenta. Desactivada, no puede iniciar sesión (FR_14, BR_03)."""
+    if not active:
+        if user.pk == acting_user.pk:
+            raise BusinessRuleError("No puedes desactivar tu propia cuenta.")
+        if RoleName.ADMINISTRATOR in user.role_names and not _other_active_admins(user):
+            raise BusinessRuleError("La clínica debe tener al menos un administrador activo.")
+        # Cierra sus sesiones abiertas: los tokens que tenga dejan de servir.
+        UserSession.objects.filter(user=user, ended_at__isnull=True).update(
+            ended_at=timezone.now(), end_reason="deactivated"
+        )
+    user.is_active = active
+    if active:
+        user.failed_login_attempts = 0
+        user.locked_until = None
+    user.save(update_fields=["is_active", "failed_login_attempts", "locked_until"])
+    return user

@@ -77,3 +77,21 @@ export async function getHealth(): Promise<{ status: string }> {
   const { data } = await api.get<{ status: string }>('/health/')
   return data
 }
+
+/** Errores por campo que devuelve DRF al validar (p. ej. { email: ["..."] }), ya como texto. */
+export function apiFieldErrors(error: unknown): Record<string, string> {
+  if (!axios.isAxiosError(error) || error.response?.status !== 400) return {}
+  const data = error.response.data as Record<string, unknown>
+  const result: Record<string, string> = {}
+  for (const [field, messages] of Object.entries(data ?? {})) {
+    if (field === 'detail' || field === 'code') continue
+    result[field] = flatten(messages).join(' ')
+  }
+  return result
+}
+
+function flatten(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(flatten)
+  if (value && typeof value === 'object') return Object.values(value).flatMap(flatten)
+  return [String(value)]
+}

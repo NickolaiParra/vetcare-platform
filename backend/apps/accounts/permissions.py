@@ -29,15 +29,22 @@ ANY_ACTION = "*"
 
 
 def get_role_names(request) -> frozenset[str]:
-    """Roles del usuario de la petición. Se consultan una sola vez por petición."""
+    """Roles del usuario de la petición. Se calculan una sola vez por petición.
+
+    Con login JWT se usan los roles guardados en la sesión al iniciarla, así un cambio de
+    roles aplica desde el siguiente login (BR_04). Sin sesión, se leen de la base de datos.
+    """
     cached = getattr(request, "_rbac_role_names", None)
     if cached is not None:
         return cached
     user = request.user
-    if user and user.is_authenticated and user.is_active:
-        names = frozenset(user.roles.values_list("role_name", flat=True))
-    else:
+    session_roles = getattr(request, "session_roles", None)
+    if not (user and user.is_authenticated and user.is_active):
         names = frozenset()
+    elif session_roles is not None:
+        names = frozenset(session_roles)
+    else:
+        names = frozenset(user.roles.values_list("role_name", flat=True))
     request._rbac_role_names = names
     return names
 

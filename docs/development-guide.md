@@ -68,6 +68,23 @@ Rules (values in `config/settings/base.py`):
 
 Login, refresh and logout logic lives in `apps/accounts/services.py`; the session check runs in `apps/accounts/authentication.py` on every authenticated request.
 
+## Staff accounts and roles
+
+Only users with the Administrator role can use these endpoints (`/api/accounts/staff/`). Accounts are never deleted; they are deactivated so their history is kept.
+
+| Endpoint | Body | Notes |
+|---|---|---|
+| `GET /api/accounts/staff/` | | Paginated list. Filters: `?search=` (name or email), `?role=`, `?is_active=true\|false` |
+| `POST /api/accounts/staff/` | `{"first_name", "last_name", "email", "phone", "roles", "password"}` | `roles` is a list and needs at least one clinic role |
+| `PATCH /api/accounts/staff/<id>/` | Any of the fields above | An empty or missing `password` keeps the current one |
+| `POST /api/accounts/staff/<id>/deactivate/` | | The user can no longer log in and their open sessions end |
+| `POST /api/accounts/staff/<id>/activate/` | | |
+
+Rules:
+
+- Role changes apply from the user's next login: each session keeps the roles it started with (stored in `user_session.roles`).
+- An administrator cannot deactivate their own account or remove their own Administrator role, and the clinic always keeps at least one active administrator.
+
 ## Frontend
 
 ```

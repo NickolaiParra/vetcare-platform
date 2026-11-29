@@ -26,4 +26,5 @@ class SessionJWTAuthentication(JWTAuthentication):
                 "La sesión terminó. Inicia sesión de nuevo.", code="session_ended"
             ) from exc
         request.session_id = session.id
+        request.session_roles = session.roles
         return user, token

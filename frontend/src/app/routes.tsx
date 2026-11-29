@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
+import { StaffPage } from '../features/staff/StaffPage'
 import { HomePage } from '../pages/HomePage'
 import { OwnerHomePage } from '../pages/OwnerHomePage'
 import { PlaceholderPage } from '../pages/PlaceholderPage'
@@ -72,7 +73,7 @@ export const STAFF_ROUTES: AppRoute[] = [
     label: 'Personal y roles',
     icon: 'shield',
     roles: [ADMINISTRATOR],
-    element: <PlaceholderPage title="Personal y roles" description="Cuentas del personal y sus roles." />,
+    element: <StaffPage />,
   },
 ]
 

@@ -118,6 +118,8 @@ class UserSession(models.Model):
     last_activity = models.DateTimeField(default=timezone.now)
     ended_at = models.DateTimeField(null=True, blank=True)
     end_reason = models.CharField(max_length=20, blank=True)
+    # Roles vigentes en esta sesión. Un cambio de roles aplica desde el siguiente login (BR_04).
+    roles = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "user_session"
