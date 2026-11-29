@@ -25,7 +25,7 @@ export function Card({ title, actions, children }: { title?: string; actions?: R
           {actions}
         </header>
       )}
-      {children}
+      <div className="card-body">{children}</div>
     </section>
   )
 }

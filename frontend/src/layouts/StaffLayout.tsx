@@ -45,7 +45,7 @@ export function StaffLayout() {
         </div>
         <nav className="sidebar-nav">
           {items.map((item) => (
-            <NavLink key={item.path} to={item.path} className="nav-item">
+            <NavLink key={item.path} to={item.path} end className="nav-item">
               <Icon name={item.icon} />
               <span>{item.label}</span>
             </NavLink>
