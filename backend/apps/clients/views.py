@@ -9,7 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
-from apps.accounts.permissions import HasRole
+from apps.accounts.permissions import HasRole, RoleActionPermission
 from apps.accounts.services import BusinessRuleError
 
 from . import services
@@ -66,7 +66,15 @@ class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
     Búsqueda: ``?search=`` por nombre, apellido, cédula o nombre de mascota.
     """
 
-    permission_classes = [HasRole(*REGISTRATION_ROLES)]
+    permission_classes = [RoleActionPermission]
+    # Todo el personal clínico busca y consulta (FR_25); solo recepción y administración
+    # registran (US_RECEPTIONIST_01).
+    role_permissions = {
+        "list": STAFF_ROLES,
+        "retrieve": STAFF_ROLES,
+        "create": REGISTRATION_ROLES,
+        "pets": REGISTRATION_ROLES,
+    }
     serializer_class = OwnerSerializer
 
     def get_queryset(self):
