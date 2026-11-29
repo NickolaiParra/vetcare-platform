@@ -46,7 +46,7 @@ export function ActivatePage() {
       <div className="login-blob login-blob-a" aria-hidden="true" />
       <div className="login-blob login-blob-b" aria-hidden="true" />
       <main className="login-card">
-        <img src={logo} alt="" className="login-logo login-logo-sm" />
+        <img src={logo} alt="" className="login-logo" />
         <h1 className="brand brand-lg">Activa tu cuenta</h1>
 
         {invitation.isPending ? (

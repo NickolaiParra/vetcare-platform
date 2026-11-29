@@ -454,10 +454,6 @@ a {
 .login-card-wide {
   max-width: 600px;
 }
-.login-logo-sm {
-  width: 88px;
-  height: 88px;
-}
 .login-footer {
   font-size: 0.92rem;
   color: var(--text-muted);

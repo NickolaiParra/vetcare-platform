@@ -85,7 +85,7 @@ export function RegisterPage() {
       <div className="login-blob login-blob-a" aria-hidden="true" />
       <div className="login-blob login-blob-b" aria-hidden="true" />
       <main className="login-card login-card-wide">
-        <img src={logo} alt="" className="login-logo login-logo-sm" />
+        <img src={logo} alt="" className="login-logo" />
         <h1 className="brand brand-lg">Crea tu cuenta</h1>
         <p className="login-subtitle">
           Con tu cuenta verás la información de tus mascotas y podrás solicitar citas.
