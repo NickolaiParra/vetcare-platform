@@ -99,3 +99,4 @@ cd frontend && npm run lint && npm run build
 | Workshop 1: Requirements Analysis and User Stories | [Workshops/Workshop-1/](Workshops/Workshop-1/README.md) |
 | Workshop 2: Architecture and System Design | [Workshops/Workshop-2/](Workshops/Workshop-2/README.md) |
 | Developer guide: code conventions and role-based permissions | [docs/development-guide.md](docs/development-guide.md) |
+| Contribution rules: branches, commits, pull requests and review | [CONTRIBUTING.md](CONTRIBUTING.md) |
