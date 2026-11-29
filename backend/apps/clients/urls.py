@@ -1,3 +1,9 @@
-from django.urls import path  # noqa: F401
+from rest_framework.routers import SimpleRouter
 
-urlpatterns = []
+from . import views
+
+router = SimpleRouter()
+router.register("owners", views.OwnerViewSet, basename="owner")
+router.register("species", views.SpeciesViewSet, basename="species")
+
+urlpatterns = router.urls
