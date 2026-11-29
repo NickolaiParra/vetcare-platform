@@ -117,12 +117,13 @@ Rules:
 
 ## Owners and pets
 
-Reception registers owners and their pets (US_RECEPTIONIST_01). Registering an owner does not create a portal account; to give them one, send the invitation described above.
+Reception registers owners and their pets (US_RECEPTIONIST_01), and any staff member can search them (US_RECEPTIONIST_03). Registering an owner does not create a portal account; to give them one, send the invitation described above.
 
 | Endpoint | Who | Body | Notes |
 |---|---|---|---|
+| `GET /api/clients/owners/?search=` | Any staff role | | Paginated owners with their pets, sorted by last name. See [Search](#search) |
 | `POST /api/clients/owners/` | Receptionist, Administrator | `{"national_id", "first_name", "last_name", "email", "phone", "address", "preferred_contact_channel", "pets": [...]}` | `pets` is optional; each item has the pet fields below. Everything is saved together: if one pet is invalid, nothing is saved |
-| `GET /api/clients/owners/<id>/` | Receptionist, Administrator | | Owner with their pets |
+| `GET /api/clients/owners/<id>/` | Any staff role | | Owner with their pets |
 | `POST /api/clients/owners/<id>/pets/` | Receptionist, Administrator | `{"species", "name", "breed", "date_of_birth", "gender", "current_weight", "allergies"}` | Links a new pet to an existing owner. `species` is the id from the species list |
 | `GET /api/clients/species/` | Any staff role | | Species the clinic treats (not paginated) |
 
@@ -132,7 +133,19 @@ Rules:
 - `preferred_contact_channel` is `EMAIL` (default), `SMS` or `WHATSAPP`. `EMAIL` needs an email; `SMS` and `WHATSAPP` need a phone.
 - A pet's `date_of_birth` cannot be in the future and its `current_weight` must be greater than zero.
 - The species (Perro, Gato, Ave, Conejo, Hámster, Reptil) are created by the migration `clients/0002_seed_species.py`. Tests use them with `Species.objects.get(species_name="Perro")` instead of creating them.
-- Listing and searching owners comes with T19.
+
+### Search
+
+`search` matches the owner's first name, last name, national ID or the name of any of their pets, ignoring case and accents and matching partial text: `gomez` finds Gómez and `7986` finds `79865432`. With several words, every word must match one of those fields: `laura gomez` finds Laura Gómez and `laura max` finds the Laura who owns Max. Without `search` it lists every owner.
+
+How it works:
+
+- The lookup `field__search="text"` (`apps/clients/lookups.py`) compares `unaccent_upper(field)` with `unaccent_upper(text)`. Use it for any new search that must ignore accents; `__icontains` does not, and does not use these indexes.
+- `unaccent_upper` is a PostgreSQL function created by migration `clients/0004_search_without_accents.py`, together with the `pg_trgm` and `unaccent` extensions. It removes accents with `unaccent` and converts to uppercase.
+- The GIN trigram indexes are on `unaccent_upper(field)`, the same expression the lookup uses, so PostgreSQL uses them. Their SQL is written by hand in the migrations because Django generates the wrong parentheses for an `OpClass` around an expression.
+- `search_owners()` joins the owner and pet matches with `UNION` so PostgreSQL can use the indexes of both tables.
+
+With 50,000 owners and 75,000 pets a search takes under 350 ms (NFR_08 asks for less than 2 s). `test_search.py` checks with `EXPLAIN` that the indexes are used.
 
 ## Frontend
 

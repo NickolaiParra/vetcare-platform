@@ -6,8 +6,20 @@ Cada mascota pertenece a un propietario, y un propietario puede tener varias (BR
 import uuid
 
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
+from django.db.models import Func
 from django.utils import timezone
+
+
+def search_index(field: str, name: str) -> GinIndex:
+    """Índice de trigramas para buscar texto contenido sin tildes ni mayúsculas (NFR_08).
+
+    Indexa ``unaccent_upper(campo)``, la expresión que usa la búsqueda ``campo__search``
+    (ver ``lookups.py``).
+    """
+    expression = Func(field, function="unaccent_upper")
+    return GinIndex(OpClass(expression, name="gin_trgm_ops"), name=name)
 
 
 class SpeciesGroup(models.TextChoices):
@@ -77,6 +89,11 @@ class Owner(models.Model):
         ordering = ["last_name", "first_name"]
         verbose_name = "propietario"
         verbose_name_plural = "propietarios"
+        indexes = [
+            search_index("first_name", "owner_first_name_search"),
+            search_index("last_name", "owner_last_name_search"),
+            search_index("national_id", "owner_national_id_search"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.get_full_name()} ({self.national_id})"
@@ -107,6 +124,7 @@ class Pet(models.Model):
         ordering = ["name"]
         verbose_name = "mascota"
         verbose_name_plural = "mascotas"
+        indexes = [search_index("name", "pet_name_search")]
 
     def __str__(self) -> str:
         return f"{self.name} ({self.species})"
