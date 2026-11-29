@@ -8,5 +8,6 @@ router.register("consultations", views.ConsultationViewSet, basename="consultati
 
 urlpatterns = [
     path("consultation-form/", views.consultation_form, name="consultation-form"),
+    path("pets/<uuid:pet_id>/history/", views.patient_history, name="patient-history"),
     *router.urls,
 ]

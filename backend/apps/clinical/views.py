@@ -22,6 +22,7 @@ from .serializers import (
     ConsultationFormSerializer,
     ConsultationWriteSerializer,
     CorrectionSerializer,
+    PatientHistorySerializer,
 )
 
 # El veterinario escribe la historia; el asistente también la consulta (FR_21).
@@ -109,3 +110,21 @@ class ConsultationViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
             return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
         new = self.get_queryset().get(pk=new.pk)
         return Response(ConsultationDetailSerializer(new).data, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(
+    summary="Historial clínico del paciente",
+    responses={200: PatientHistorySerializer, 404: ErrorSerializer},
+)
+@api_view(["GET"])
+@permission_classes([HasRole(*READ_ROLES)])
+def patient_history(request, pet_id):
+    """Alergias y consultas anteriores del paciente (FR_21, FR_24).
+
+    Cada consulta aparece en su última versión. Las vacunas se agregan con T39.
+    """
+    pet = Pet.objects.select_related("species", "owner").filter(pk=pet_id).first()
+    if pet is None:
+        return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
+    history = {"patient": pet, "consultations": services.patient_history(pet)}
+    return Response(PatientHistorySerializer(history).data)

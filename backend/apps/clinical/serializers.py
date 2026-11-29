@@ -209,3 +209,43 @@ class ConsultationFormSerializer(serializers.Serializer):
     consultation_group = serializers.CharField()
     species_fields = SpeciesFieldSerializer(many=True)
     vital_signs = VitalSignSerializer(many=True)
+
+
+# --- Historial del paciente ------------------------------------------------------------
+
+
+class OwnerContactSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    phone = serializers.CharField()
+
+
+class PatientSerializer(serializers.ModelSerializer):
+    species = serializers.CharField(source="species.species_name")
+    consultation_group = serializers.CharField(source="species.consultation_group")
+    owner = OwnerContactSerializer()
+
+    class Meta:
+        model = Pet
+        fields = [
+            "id",
+            "name",
+            "species",
+            "consultation_group",
+            "breed",
+            "date_of_birth",
+            "gender",
+            "current_weight",
+            "allergies",
+            "status",
+            "owner",
+        ]
+        read_only_fields = fields
+
+
+class PatientHistorySerializer(serializers.Serializer):
+    """Datos del paciente, alergias y consultas anteriores (FR_24)."""
+
+    patient = PatientSerializer()
+    consultations = ConsultationSerializer(many=True)

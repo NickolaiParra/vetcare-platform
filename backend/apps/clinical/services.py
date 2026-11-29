@@ -107,3 +107,14 @@ def versions_of(record: ConsultationRecord) -> list[ConsultationRecord]:
 
 def is_latest(record: ConsultationRecord) -> bool:
     return not ConsultationRecord.objects.filter(previous_version=record).exists()
+
+
+# --- Historial del paciente (FR_24) -----------------------------------------------------
+
+
+def patient_history(pet: Pet) -> QuerySet[ConsultationRecord]:
+    """Consultas del paciente en su última versión, de la más reciente a la más antigua.
+
+    Las versiones corregidas se ven desde el detalle de cada consulta.
+    """
+    return consultation_queryset().filter(pet=pet, next_version__isnull=True)
