@@ -1,7 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
+from django.db import close_old_connections
+from django.db.models import Sum
 
 from apps.accounts import services as account_services
-from apps.accounts.models import RoleName
+from apps.accounts.models import RoleName, User
 from apps.inventory.models import (
     ConsumptionOrigin,
     InventoryBatch,
@@ -111,3 +116,42 @@ def test_deduct_rechaza_cantidad_u_origen_invalidos(stock_context, quantity, ori
         InventoryService.deduct(item, quantity, origin, administrator)
 
     assert not StockConsumption.objects.filter(item=item).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deduct_concurrente_no_sobrevende_el_mismo_lote(stock_context):
+    item = stock_context["item"]
+    administrator = stock_context["administrator"]
+    receipt = stock_context["receipt"]
+    batch = create_batch(item, receipt, "LOTE-A", "2027-01-01", 8)
+    start = Barrier(2)
+
+    def consume():
+        close_old_connections()
+        try:
+            worker_item = InventoryItem.objects.get(pk=item.pk)
+            worker_admin = User.objects.get(pk=administrator.pk)
+            start.wait(timeout=10)
+            InventoryService.deduct(
+                worker_item,
+                5,
+                ConsumptionOrigin.SUPPLY,
+                worker_admin,
+            )
+            return "deducted"
+        except InventoryBusinessRuleError:
+            return "insufficient"
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: consume(), range(2)))
+
+    batch.refresh_from_db()
+    assert results.count("deducted") == 1
+    assert results.count("insufficient") == 1
+    assert batch.quantity_remaining == 3
+    total_consumed = StockConsumption.objects.filter(batch=batch).aggregate(total=Sum("quantity"))[
+        "total"
+    ]
+    assert total_consumed == 5
