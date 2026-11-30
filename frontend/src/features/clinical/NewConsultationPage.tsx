@@ -30,9 +30,9 @@ export function NewConsultationPage() {
 
   const save = useMutation({
     mutationFn: () => openConsultation(petId, toConsultationInput(draft, form.data?.species_fields ?? [])),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: clinicalQueryKeys.history(petId) })
-      navigate(`/historias/mascota/${petId}`, { state: { notice: 'La consulta quedó guardada.' } })
+      navigate(`/historias/consultas/${saved.id}`, { replace: true, state: { notice: 'La consulta quedó guardada.' } })
     },
     onError: (error) => {
       const parsed = consultationApiErrors(error)

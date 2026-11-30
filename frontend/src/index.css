@@ -988,6 +988,11 @@ a {
   margin: 0.2rem 0 0;
   font-weight: 500;
   overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+/* Textos largos (diagnóstico, tratamiento): un campo por fila. */
+.info-grid-wide {
+  grid-template-columns: 1fr;
 }
 .filters {
   display: grid;

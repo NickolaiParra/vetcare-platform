@@ -4,6 +4,8 @@ import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
 import { ClientsPage } from '../features/clients/ClientsPage'
 import { OwnerDetailPage } from '../features/clients/OwnerDetailPage'
+import { ConsultationDetailPage } from '../features/clinical/ConsultationDetailPage'
+import { CorrectConsultationPage } from '../features/clinical/CorrectConsultationPage'
 import { NewConsultationPage } from '../features/clinical/NewConsultationPage'
 import { PatientHistoryPage } from '../features/clinical/PatientHistoryPage'
 import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
@@ -95,6 +97,23 @@ export const STAFF_ROUTES: AppRoute[] = [
     // Solo el veterinario abre consultas (FR_20).
     roles: [VETERINARIAN],
     element: <NewConsultationPage />,
+    parent: '/historias',
+  },
+  {
+    path: '/historias/consultas/:consultationId',
+    label: 'Consulta',
+    icon: 'clipboard',
+    roles: CLINICAL_ROLES,
+    element: <ConsultationDetailPage />,
+    parent: '/historias',
+  },
+  {
+    path: '/historias/consultas/:consultationId/corregir',
+    label: 'Corregir consulta',
+    icon: 'clipboard',
+    // Corregir crea una versión nueva (BR_11); solo el veterinario.
+    roles: [VETERINARIAN],
+    element: <CorrectConsultationPage />,
     parent: '/historias',
   },
   {

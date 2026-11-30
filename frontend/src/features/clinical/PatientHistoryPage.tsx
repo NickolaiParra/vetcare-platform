@@ -67,6 +67,16 @@ export function PatientHistoryPage() {
         </div>
       ),
     },
+    {
+      key: 'actions',
+      header: 'Acciones',
+      align: 'right',
+      render: (record) => (
+        <Button size="sm" variant="secondary" onClick={() => navigate(`/historias/consultas/${record.id}`)}>
+          Ver
+        </Button>
+      ),
+    },
   ]
 
   return (
