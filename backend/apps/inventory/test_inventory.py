@@ -16,6 +16,7 @@ pytestmark = pytest.mark.django_db
 SUPPLIER_URL = "/api/inventory/suppliers/"
 ITEM_URL = "/api/inventory/items/"
 RECEIPT_URL = "/api/inventory/receipts/"
+BATCHES_URL = "/api/inventory/batches/"
 
 
 def make_user(email, role):
@@ -132,6 +133,27 @@ def test_no_elimina_proveedor_asociado_a_un_item(api):
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
     assert Supplier.objects.filter(pk=supplier.pk).exists()
+
+
+def test_desactivar_y_reactivar_proveedor_conserva_el_registro(api, supplier):
+    deactivate = api.patch(
+        f"{SUPPLIER_URL}{supplier.pk}/",
+        {"is_active": False},
+        format="json",
+    )
+    assert deactivate.status_code == 200
+    assert deactivate.json()["is_active"] is False
+    supplier.refresh_from_db()
+    assert not supplier.is_active
+
+    activate = api.patch(
+        f"{SUPPLIER_URL}{supplier.pk}/",
+        {"is_active": True},
+        format="json",
+    )
+    assert activate.status_code == 200
+    supplier.refresh_from_db()
+    assert supplier.is_active
 
 
 def test_items_requieren_autenticacion_y_rol_administrador():
@@ -303,6 +325,86 @@ def test_recepcion_rechaza_items_de_otro_proveedor_sin_guardar(api, supplier):
     assert response.json()["code"] == "business_rule"
     assert not PurchaseReceipt.objects.filter(receipt_number="RC-2026-002").exists()
     assert not InventoryBatch.objects.filter(lot_number="LOT-2026-C").exists()
+
+
+def test_recepcion_rechaza_proveedor_inactivo(api, supplier):
+    supplier.is_active = False
+    supplier.save(update_fields=["is_active"])
+    item = InventoryItem.objects.create(
+        name="Amoxicilina",
+        item_type=InventoryItemType.MEDICINE,
+        supplier=supplier,
+    )
+
+    response = api.post(
+        RECEIPT_URL,
+        {
+            "supplier": supplier.pk,
+            "receipt_number": "RC-2026-INACTIVE",
+            "items": [
+                {
+                    "item": str(item.pk),
+                    "lot_number": "LOT-INACTIVE",
+                    "expiration_date": "2027-12-01",
+                    "quantity_received": 5,
+                }
+            ],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    assert not PurchaseReceipt.objects.filter(receipt_number="RC-2026-INACTIVE").exists()
+
+
+def test_listar_lotes_por_vencimiento_con_datos_de_item_y_proveedor(api, supplier, admin):
+    item = InventoryItem.objects.create(
+        name="Amoxicilina",
+        item_type=InventoryItemType.MEDICINE,
+        minimum_threshold=10,
+        supplier=supplier,
+    )
+    receipt = PurchaseReceipt.objects.create(
+        supplier=supplier,
+        receipt_number="RC-BATCH-LIST",
+        received_by=admin,
+    )
+    InventoryBatch.objects.create(
+        item=item,
+        purchase_receipt=receipt,
+        lot_number="LOT-LATER",
+        expiration_date="2027-12-01",
+        quantity_received=10,
+        quantity_remaining=7,
+    )
+    InventoryBatch.objects.create(
+        item=item,
+        purchase_receipt=receipt,
+        lot_number="LOT-SOONER",
+        expiration_date="2027-06-01",
+        quantity_received=15,
+        quantity_remaining=12,
+    )
+
+    response = api.get(BATCHES_URL)
+
+    assert response.status_code == 200
+    rows = response.json()["results"]
+    assert [row["lot_number"] for row in rows] == ["LOT-SOONER", "LOT-LATER"]
+    assert rows[0]["item_name"] == "Amoxicilina"
+    assert rows[0]["supplier_id"] == supplier.pk
+    assert rows[0]["supplier_name"] == supplier.name
+    assert rows[0]["minimum_threshold"] == 10
+    assert rows[0]["quantity_remaining"] == 12
+
+
+def test_lotes_exigen_rol_administrador_o_asistente():
+    assert APIClient().get(BATCHES_URL).status_code == 401
+    veterinarian = client_for(make_user("vet-batches@vetcare.co", RoleName.VETERINARIAN))
+    assert veterinarian.get(BATCHES_URL).status_code == 403
+    assistant = client_for(make_user("assistant-batches@vetcare.co", RoleName.ASSISTANT))
+    assert assistant.get(BATCHES_URL).status_code == 200
 
 
 def test_recepcion_exige_items_y_cantidades_positivas(api, supplier):
