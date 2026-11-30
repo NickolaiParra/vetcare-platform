@@ -96,6 +96,12 @@ export async function addPet(ownerId: string, input: PetInput): Promise<Pet> {
   return data
 }
 
+/** Envía al propietario el enlace para activar su cuenta del portal (FR_17, endpoint de T15). */
+export async function inviteOwner(ownerId: string): Promise<{ detail: string }> {
+  const { data } = await api.post<{ detail: string }>(`/accounts/owners/${ownerId}/invite/`)
+  return data
+}
+
 export async function listSpecies(): Promise<Species[]> {
   const { data } = await api.get<Species[]>('/clients/species/')
   return data

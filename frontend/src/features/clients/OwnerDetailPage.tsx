@@ -1,7 +1,8 @@
+import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
-import { CONTACT_CHANNEL_LABELS, PET_STATUS_LABELS, type Pet } from '../../api/clients'
+import { CONTACT_CHANNEL_LABELS, inviteOwner, PET_STATUS_LABELS, type Pet } from '../../api/clients'
 import { hasAnyRole, ROLES } from '../../auth/roles'
 import { useCurrentUser } from '../../auth/store'
 import { Button } from '../../components/Button'
@@ -24,6 +25,7 @@ export function OwnerDetailPage() {
   const user = useCurrentUser()
   const owner = useOwner(ownerId)
   const [addingPet, setAddingPet] = useState(false)
+  const invite = useMutation({ mutationFn: () => inviteOwner(ownerId), onSuccess: (data) => setNotice(data.detail) })
   const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null)
 
   if (owner.isPending) return <Spinner />
@@ -140,11 +142,22 @@ export function OwnerDetailPage() {
               {data.has_portal_account ? (
                 <Badge tone="success">Cuenta activa</Badge>
               ) : (
-                <Badge tone="neutral">Sin cuenta</Badge>
+                <span className="badge-list">
+                  <Badge tone="neutral">Sin cuenta</Badge>
+                  {canRegister && data.email && (
+                    <Button size="sm" variant="secondary" loading={invite.isPending} onClick={() => invite.mutate()}>
+                      {invite.isSuccess ? 'Reenviar invitación' : 'Enviar invitación'}
+                    </Button>
+                  )}
+                </span>
               )}
             </dd>
           </div>
         </dl>
+        {canRegister && !data.has_portal_account && !data.email && (
+          <p className="muted">Para invitarlo al portal, el propietario necesita un correo registrado.</p>
+        )}
+        {invite.isError && <Alert tone="error">{apiErrorMessage(invite.error)}</Alert>}
       </Card>
 
       <Card
