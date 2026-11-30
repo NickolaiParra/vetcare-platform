@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  getInventoryDashboard,
   listAllInventoryBatches,
   listAllInventoryItems,
   listAllSuppliers,
@@ -7,8 +8,17 @@ import {
 
 export const inventoryQueryKeys = {
   batches: ['inventory', 'batches'] as const,
+  dashboard: ['inventory', 'dashboard'] as const,
   items: ['inventory', 'items'] as const,
   suppliers: ['inventory', 'suppliers'] as const,
+}
+
+export function useInventoryDashboard(enabled = true) {
+  return useQuery({
+    queryKey: inventoryQueryKeys.dashboard,
+    queryFn: getInventoryDashboard,
+    enabled,
+  })
 }
 
 export function useInventoryBatches() {
