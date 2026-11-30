@@ -255,3 +255,37 @@ def test_el_personal_clinico_tambien_ve_las_especies():
 
 def test_el_propietario_no_ve_las_especies():
     assert client_for(RoleName.OWNER).get(SPECIES).status_code == 403
+
+
+# --- Correo único entre propietarios y cuentas ----------------------------------------
+
+
+def test_correo_repetido_entre_propietarios(api):
+    api.post(OWNERS, new_owner(), format="json")
+    response = api.post(
+        OWNERS, new_owner(national_id="99887766", email="LAURA@correo.co"), format="json"
+    )
+    assert response.status_code == 400
+    assert "1020304050" in response.json()["detail"]
+    assert Owner.objects.count() == 1
+
+
+def test_correo_de_una_cuenta_existente(api):
+    accounts.create_user(email="vet@vetcare.co", password=PASSWORD, first_name="A", last_name="B")
+    response = api.post(OWNERS, new_owner(email="vet@vetcare.co"), format="json")
+    assert response.status_code == 400
+    assert "cuenta" in response.json()["detail"]
+
+
+def test_varios_propietarios_sin_correo(api):
+    api.post(
+        OWNERS,
+        new_owner(email="", preferred_contact_channel=ContactChannel.SMS),
+        format="json",
+    )
+    response = api.post(
+        OWNERS,
+        new_owner(national_id="99887766", email="", preferred_contact_channel=ContactChannel.SMS),
+        format="json",
+    )
+    assert response.status_code == 201

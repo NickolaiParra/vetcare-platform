@@ -353,6 +353,12 @@ def register_owner(
             "Ya hay un propietario registrado con esa cédula. "
             "Pide a la clínica que te envíe la invitación para activar tu cuenta."
         )
+    # El correo no puede quedar en dos fichas: la clínica ya te registró con otra cédula.
+    if Owner.objects.filter(email__iexact=email).exclude(national_id=national_id).exists():
+        raise BusinessRuleError(
+            "Ya hay un propietario registrado con ese correo. "
+            "Pide a la clínica que te envíe la invitación para activar tu cuenta."
+        )
 
     user = create_user(
         email=email,
