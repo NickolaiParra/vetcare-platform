@@ -1,15 +1,17 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
-import type { Owner } from '../../api/clients'
+import { setOwnerPortalAccess, type Owner } from '../../api/clients'
 import { hasAnyRole, ROLES } from '../../auth/roles'
 import { useCurrentUser } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Badge, Card } from '../../components/Feedback'
 import { TextField } from '../../components/Form'
+import { Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
-import { useOwnerSearch } from './hooks'
+import { clientsQueryKeys, useOwnerSearch } from './hooks'
 import { OwnerFormModal } from './OwnerFormModal'
 
 const PAGE_SIZE = 20
@@ -26,6 +28,17 @@ export function ClientsPage() {
   const [page, setPage] = useState(1)
   const deferredSearch = useDeferredValue(search).trim()
   const owners = useOwnerSearch(deferredSearch, page)
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<Owner | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const access = useMutation({
+    mutationFn: ({ owner, active }: { owner: Owner; active: boolean }) => setOwnerPortalAccess(owner.id, active),
+    onSuccess: (result) => {
+      setNotice(result.detail)
+      setConfirming(null)
+      queryClient.invalidateQueries({ queryKey: clientsQueryKeys.all })
+    },
+  })
 
   const columns: Column<Owner>[] = [
     {
@@ -67,13 +80,39 @@ export function ClientsPage() {
         ),
     },
     {
+      key: 'portal',
+      header: 'Portal',
+      render: (owner) =>
+        !owner.has_portal_account ? (
+          <Badge tone="neutral">Sin cuenta</Badge>
+        ) : owner.portal_account_active ? (
+          <Badge tone="success">Activa</Badge>
+        ) : (
+          <Badge tone="neutral">Desactivada</Badge>
+        ),
+    },
+    {
       key: 'actions',
       header: 'Acciones',
       align: 'right',
       render: (owner) => (
-        <Button size="sm" variant="secondary" onClick={() => navigate(`/clientes/${owner.id}`)}>
-          Ver
-        </Button>
+        <div className="row-actions">
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/clientes/${owner.id}`)}>
+            Ver
+          </Button>
+          {canRegister && owner.has_portal_account && (
+            <Button
+              size="sm"
+              variant={owner.portal_account_active ? 'danger' : 'secondary'}
+              loading={access.isPending && access.variables?.owner.id === owner.id && !confirming}
+              onClick={() =>
+                owner.portal_account_active ? setConfirming(owner) : access.mutate({ owner, active: true })
+              }
+            >
+              {owner.portal_account_active ? 'Desactivar' : 'Activar'}
+            </Button>
+          )}
+        </div>
       ),
     },
   ]
@@ -94,6 +133,13 @@ export function ClientsPage() {
           )
         }
       />
+
+      {notice && (
+        <div className="page-notice">
+          <Alert tone="success">{notice}</Alert>
+        </div>
+      )}
+      {access.isError && !confirming && <Alert tone="error">{apiErrorMessage(access.error)}</Alert>}
 
       <Card>
         <div className="filters">
@@ -139,6 +185,34 @@ export function ClientsPage() {
           </div>
         )}
       </Card>
+
+      {confirming && (
+        <Modal
+          title="¿Desactivar esta cuenta?"
+          onClose={() => setConfirming(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirming(null)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="danger"
+                loading={access.isPending}
+                onClick={() => access.mutate({ owner: confirming, active: false })}
+              >
+                Desactivar
+              </Button>
+            </>
+          }
+        >
+          {access.isError && <Alert tone="error">{apiErrorMessage(access.error)}</Alert>}
+          <p>
+            {confirming.first_name} {confirming.last_name} no podrá iniciar sesión en el portal y se cerrarán sus
+            sesiones abiertas. Su ficha, sus mascotas y su historia clínica se conservan, y puedes reactivar la
+            cuenta cuando quieras.
+          </p>
+        </Modal>
+      )}
 
       {registering && (
         <OwnerFormModal

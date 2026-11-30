@@ -19,5 +19,7 @@ urlpatterns = [
         name="invitation-activate",
     ),
     path("owners/<uuid:owner_id>/invite/", views.invite_owner, name="owner-invite"),
+    path("owners/<uuid:owner_id>/deactivate/", views.deactivate_owner, name="owner-deactivate"),
+    path("owners/<uuid:owner_id>/activate/", views.activate_owner, name="owner-activate"),
     *router.urls,
 ]

@@ -72,6 +72,7 @@ class OwnerSerializer(serializers.ModelSerializer):
 
     pets = PetSerializer(many=True, read_only=True)
     has_portal_account = serializers.SerializerMethodField()
+    portal_account_active = serializers.SerializerMethodField()
 
     class Meta:
         model = Owner
@@ -85,6 +86,7 @@ class OwnerSerializer(serializers.ModelSerializer):
             "address",
             "preferred_contact_channel",
             "has_portal_account",
+            "portal_account_active",
             "created_at",
             "pets",
         ]
@@ -92,6 +94,10 @@ class OwnerSerializer(serializers.ModelSerializer):
 
     def get_has_portal_account(self, owner: Owner) -> bool:
         return owner.user_id is not None
+
+    def get_portal_account_active(self, owner: Owner) -> bool | None:
+        """Si la cuenta del portal está activa; ``None`` si aún no tiene cuenta."""
+        return owner.user.is_active if owner.user_id else None
 
 
 class OwnerWriteSerializer(serializers.Serializer):

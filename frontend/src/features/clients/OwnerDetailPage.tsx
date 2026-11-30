@@ -1,16 +1,23 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
-import { CONTACT_CHANNEL_LABELS, inviteOwner, PET_STATUS_LABELS, type Pet } from '../../api/clients'
+import {
+  CONTACT_CHANNEL_LABELS,
+  inviteOwner,
+  PET_STATUS_LABELS,
+  setOwnerPortalAccess,
+  type Pet,
+} from '../../api/clients'
 import { hasAnyRole, ROLES } from '../../auth/roles'
 import { useCurrentUser } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
+import { Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
 import { formatDate, petAge } from './format'
-import { useOwner } from './hooks'
+import { clientsQueryKeys, useOwner } from './hooks'
 import { PetFormModal } from './PetFormModal'
 
 const REGISTRATION_ROLES = [ROLES.RECEPTIONIST, ROLES.ADMINISTRATOR]
@@ -27,6 +34,16 @@ export function OwnerDetailPage() {
   const [addingPet, setAddingPet] = useState(false)
   const invite = useMutation({ mutationFn: () => inviteOwner(ownerId), onSuccess: (data) => setNotice(data.detail) })
   const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null)
+  const queryClient = useQueryClient()
+  const [confirmingAccess, setConfirmingAccess] = useState(false)
+  const access = useMutation({
+    mutationFn: (active: boolean) => setOwnerPortalAccess(ownerId, active),
+    onSuccess: (result) => {
+      setNotice(result.detail)
+      setConfirmingAccess(false)
+      queryClient.invalidateQueries({ queryKey: clientsQueryKeys.owner(ownerId) })
+    },
+  })
 
   if (owner.isPending) return <Spinner />
   if (owner.isError) {
@@ -140,7 +157,25 @@ export function OwnerDetailPage() {
             <dt>Portal del propietario</dt>
             <dd>
               {data.has_portal_account ? (
-                <Badge tone="success">Cuenta activa</Badge>
+                <span className="badge-list">
+                  {data.portal_account_active ? (
+                    <Badge tone="success">Activa</Badge>
+                  ) : (
+                    <Badge tone="neutral">Desactivada</Badge>
+                  )}
+                  {canRegister && (
+                    <Button
+                      size="sm"
+                      variant={data.portal_account_active ? 'danger' : 'secondary'}
+                      loading={access.isPending && !confirmingAccess}
+                      onClick={() =>
+                        data.portal_account_active ? setConfirmingAccess(true) : access.mutate(true)
+                      }
+                    >
+                      {data.portal_account_active ? 'Desactivar' : 'Activar'}
+                    </Button>
+                  )}
+                </span>
               ) : (
                 <span className="badge-list">
                   <Badge tone="neutral">Sin cuenta</Badge>
@@ -158,7 +193,32 @@ export function OwnerDetailPage() {
           <p className="muted">Para invitarlo al portal, el propietario necesita un correo registrado.</p>
         )}
         {invite.isError && <Alert tone="error">{apiErrorMessage(invite.error)}</Alert>}
+        {access.isError && !confirmingAccess && <Alert tone="error">{apiErrorMessage(access.error)}</Alert>}
       </Card>
+
+      {confirmingAccess && (
+        <Modal
+          title="¿Desactivar esta cuenta?"
+          onClose={() => setConfirmingAccess(false)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirmingAccess(false)}>
+                Cancelar
+              </Button>
+              <Button variant="danger" loading={access.isPending} onClick={() => access.mutate(false)}>
+                Desactivar
+              </Button>
+            </>
+          }
+        >
+          {access.isError && <Alert tone="error">{apiErrorMessage(access.error)}</Alert>}
+          <p>
+            {data.first_name} {data.last_name} no podrá iniciar sesión en el portal y se cerrarán sus sesiones
+            abiertas. Su ficha, sus mascotas y su historia clínica se conservan, y puedes reactivar el acceso
+            cuando quieras.
+          </p>
+        </Modal>
+      )}
 
       <Card
         title={`Mascotas (${data.pets.length})`}

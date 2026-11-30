@@ -293,7 +293,13 @@ def set_staff_active(user: User, *, active: bool, acting_user: User) -> User:
             raise BusinessRuleError("No puedes desactivar tu propia cuenta.")
         if RoleName.ADMINISTRATOR in user.role_names and not _other_active_admins(user):
             raise BusinessRuleError("La clínica debe tener al menos un administrador activo.")
-        # Cierra sus sesiones abiertas: los tokens que tenga dejan de servir.
+    return _set_user_active(user, active)
+
+
+def _set_user_active(user: User, active: bool) -> User:
+    """Activa o desactiva una cuenta. Al desactivarla cierra sus sesiones abiertas."""
+    if not active:
+        # Los tokens que tenga dejan de servir de inmediato.
         UserSession.objects.filter(user=user, ended_at__isnull=True).update(
             ended_at=timezone.now(), end_reason="deactivated"
         )
@@ -453,3 +459,21 @@ def activate_invitation(*, token: str, password: str, accept_terms: bool = False
     owner.user = user
     owner.save(update_fields=["user"])
     return login(email=user.email, password=password)
+
+
+@transaction.atomic
+def set_owner_portal_access(owner, *, active: bool) -> User:
+    """Activa o desactiva la cuenta del portal de un propietario.
+
+    Desactivada, no puede iniciar sesión y se cierran sus sesiones. La ficha, sus mascotas y
+    su historia clínica se conservan.
+    """
+    user = owner.user
+    if user is None:
+        raise BusinessRuleError("Este propietario todavía no tiene cuenta en el portal.")
+    if user.role_names & STAFF_ROLES:
+        raise BusinessRuleError(
+            "Esta cuenta también pertenece al personal de la clínica. "
+            "Gestiónala desde Personal y roles."
+        )
+    return _set_user_active(user, active)
