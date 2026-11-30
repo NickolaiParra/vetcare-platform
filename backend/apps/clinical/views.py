@@ -17,6 +17,7 @@ from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet
 
 from . import services, species_fields
+from .models import AuditAction
 from .serializers import (
     ConsultationDetailSerializer,
     ConsultationFormSerializer,
@@ -88,6 +89,11 @@ class ConsultationViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     def get_queryset(self):
         return services.consultation_queryset()
 
+    def retrieve(self, request, *args, **kwargs):
+        record = self.get_object()
+        services.log_access(request.user, [record], AuditAction.VIEW)  # NFR_20, BR_12
+        return Response(self.get_serializer(record).data)
+
     def create(self, request):
         data = ConsultationWriteSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -121,10 +127,13 @@ class ConsultationViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
 def patient_history(request, pet_id):
     """Alergias y consultas anteriores del paciente (FR_21, FR_24).
 
-    Cada consulta aparece en su última versión. Las vacunas se agregan con T39.
+    Cada consulta aparece en su última versión. Las vacunas se agregan con T39. Cada
+    consulta mostrada queda en la bitácora como vista (NFR_20, BR_12).
     """
     pet = Pet.objects.select_related("species", "owner").filter(pk=pet_id).first()
     if pet is None:
         return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
-    history = {"patient": pet, "consultations": services.patient_history(pet)}
+    consultations = list(services.patient_history(pet))
+    services.log_access(request.user, consultations, AuditAction.VIEW)
+    history = {"patient": pet, "consultations": consultations}
     return Response(PatientHistorySerializer(history).data)

@@ -7,7 +7,7 @@ from apps.accounts.models import User
 from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet
 
-from .models import ConsultationRecord
+from .models import AuditAction, AuditLog, ConsultationRecord
 
 # Campos clínicos que se escriben en una consulta y se copian al corregirla.
 CLINICAL_FIELDS = (
@@ -31,18 +31,37 @@ def consultation_queryset() -> QuerySet[ConsultationRecord]:
     )
 
 
+# --- Bitácora de auditoría (NFR_20, BR_12) ----------------------------------------------
+
+
+def log_access(user: User, records, action: str) -> None:
+    """Deja en ``audit_log`` quién hizo qué sobre cada versión de la historia, y cuándo.
+
+    Las vistas registran ``VIEW``; abrir y corregir registran ``CREATE`` y ``CORRECT`` en la
+    misma transacción que guarda la consulta, así no queda una sin la otra.
+    """
+    AuditLog.objects.bulk_create(
+        AuditLog(user=user, consultation_record=record, action=action) for record in records
+    )
+
+
 # --- Abrir una consulta (FR_19, FR_20) --------------------------------------------------
 
 
+@transaction.atomic
 def open_consultation(*, pet: Pet, veterinarian: User, **data) -> ConsultationRecord:
-    """Guarda la consulta del veterinario como versión 1.
+    """Guarda la consulta del veterinario como versión 1 y lo registra en la bitácora (BR_12).
 
     ``species_details`` ya debe venir validado contra la especie de la mascota (BR_10).
     """
     unknown = set(data) - set(CLINICAL_FIELDS)
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
-    return ConsultationRecord.objects.create(pet=pet, veterinarian=veterinarian, version=1, **data)
+    record = ConsultationRecord.objects.create(
+        pet=pet, veterinarian=veterinarian, version=1, **data
+    )
+    log_access(veterinarian, [record], AuditAction.CREATE)
+    return record
 
 
 # --- Corregir una consulta (BR_11, NFR_21, NFR_22) --------------------------------------
@@ -55,7 +74,8 @@ def correct_consultation(
     """Crea la versión siguiente de una consulta. La anterior queda intacta.
 
     Lo que no venga en ``changes`` se copia de la versión que se corrige. La nueva versión
-    queda firmada por el veterinario que corrige. Solo se corrige la última versión.
+    queda firmada por el veterinario que corrige y la corrección queda en la bitácora
+    (BR_12). Solo se corrige la última versión.
     """
     unknown = set(changes) - set(CLINICAL_FIELDS)
     if unknown:
@@ -66,7 +86,7 @@ def correct_consultation(
     data.update(changes)
     try:
         with transaction.atomic():
-            return ConsultationRecord.objects.create(
+            new = ConsultationRecord.objects.create(
                 pet=record.pet,
                 veterinarian=veterinarian,
                 version=record.version + 1,
@@ -75,6 +95,8 @@ def correct_consultation(
             )
     except IntegrityError as exc:  # Otra corrección de la misma versión ganó la carrera.
         raise BusinessRuleError(_already_corrected_message(record)) from exc
+    log_access(veterinarian, [new], AuditAction.CORRECT)
+    return new
 
 
 def _check_is_latest(record: ConsultationRecord) -> None:
