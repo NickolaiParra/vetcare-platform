@@ -9,6 +9,7 @@ export interface Supplier {
   email: string
   phone: string
   address: string
+  is_active: boolean
 }
 
 export interface SupplierInput {
@@ -17,6 +18,7 @@ export interface SupplierInput {
   email?: string
   phone?: string
   address?: string
+  is_active?: boolean
 }
 
 export interface InventoryItem {
@@ -57,6 +59,10 @@ export interface InventoryBatch {
   item: InventoryItem['id']
   item_name: string
   item_type: InventoryItemType
+  item_is_active: boolean
+  supplier_id: number
+  supplier_name: string
+  minimum_threshold: number
   lot_number: string
   expiration_date: string
   quantity_received: number
@@ -82,6 +88,7 @@ export interface InventoryPage<T> {
 
 const SUPPLIERS_URL = '/inventory/suppliers/'
 const ITEMS_URL = '/inventory/items/'
+const BATCHES_URL = '/inventory/batches/'
 const RECEIPTS_URL = '/inventory/receipts/'
 
 export async function listSuppliers(): Promise<InventoryPage<Supplier>> {
@@ -132,6 +139,10 @@ export async function listInventoryItems(): Promise<InventoryPage<InventoryItem>
 
 export async function listAllInventoryItems(): Promise<InventoryItem[]> {
   return listAll<InventoryItem>(ITEMS_URL)
+}
+
+export async function listAllInventoryBatches(): Promise<InventoryBatch[]> {
+  return listAll<InventoryBatch>(BATCHES_URL)
 }
 
 export async function getInventoryItem(id: string): Promise<InventoryItem> {
