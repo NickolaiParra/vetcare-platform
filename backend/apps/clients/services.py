@@ -106,7 +106,7 @@ def add_pet(
 
 def owner_detail_queryset():
     """Propietarios con sus mascotas y la especie de cada una, en una sola consulta."""
-    return Owner.objects.prefetch_related("pets__species")
+    return Owner.objects.select_related("user").prefetch_related("pets__species")
 
 
 # --- Búsqueda (FR_25, NFR_08) -----------------------------------------------------------

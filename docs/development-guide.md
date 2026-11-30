@@ -105,6 +105,7 @@ Pet owners get their portal account in one of two ways. Both create the user wit
 |---|---|---|---|
 | `POST /api/accounts/register/` | Anyone | `{"first_name", "last_name", "national_id", "email", "phone", "preferred_contact_channel", "password", "accept_terms"}` | Self-registration. If the clinic already registered that `national_id` with the same email and no account, that record is linked instead of creating a new one |
 | `POST /api/accounts/owners/<owner_id>/invite/` | Receptionist, Administrator | | Emails the owner a link `FRONTEND_URL/activar/<token>` |
+| `POST /api/accounts/owners/<owner_id>/deactivate/` and `.../activate/` | Receptionist, Administrator | | Blocks or restores the owner's portal login (open sessions end); the owner record and pets are kept. Accounts that also have a staff role are managed in Staff accounts |
 | `GET /api/accounts/invitations/<token>/` | Anyone | | Name and email of a valid invitation |
 | `POST /api/accounts/invitations/<token>/activate/` | Anyone | `{"password", "accept_terms"}` | Creates the account with the email the clinic registered |
 

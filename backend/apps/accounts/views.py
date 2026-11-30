@@ -141,6 +141,44 @@ def activate_invitation(request, token):
     return _session_response(result, status.HTTP_201_CREATED)
 
 
+def _owner_portal_access(owner_id, active: bool) -> Response:
+    from apps.clients.models import Owner
+
+    owner = get_object_or_404(Owner, pk=owner_id)
+    try:
+        services.set_owner_portal_access(owner, active=active)
+    except services.BusinessRuleError as exc:
+        return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+    state = "reactivado" if active else "desactivado"
+    return Response({"detail": f"Acceso al portal {state} para {owner.get_full_name()}."})
+
+
+@extend_schema(
+    tags=["accounts"],
+    summary="Desactivar el acceso al portal de un propietario",
+    request=None,
+    responses={200: DetailSerializer, 400: ErrorSerializer},
+)
+@api_view(["POST"])
+@permission_classes([HasRole(RoleName.RECEPTIONIST, RoleName.ADMINISTRATOR)])
+def deactivate_owner(request, owner_id):
+    """Impide que el propietario inicie sesión en el portal y cierra sus sesiones."""
+    return _owner_portal_access(owner_id, active=False)
+
+
+@extend_schema(
+    tags=["accounts"],
+    summary="Reactivar el acceso al portal de un propietario",
+    request=None,
+    responses={200: DetailSerializer, 400: ErrorSerializer},
+)
+@api_view(["POST"])
+@permission_classes([HasRole(RoleName.RECEPTIONIST, RoleName.ADMINISTRATOR)])
+def activate_owner(request, owner_id):
+    """Devuelve al propietario el acceso al portal."""
+    return _owner_portal_access(owner_id, active=True)
+
+
 @extend_schema(
     tags=["accounts"],
     summary="Invitar a un propietario al portal",
