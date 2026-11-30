@@ -944,6 +944,20 @@ a {
 .checkbox input {
   accent-color: var(--primary);
 }
+/* Bloque repetible dentro de un formulario (p. ej. cada mascota al registrar al propietario). */
+.subform {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+}
+.subform-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .filters {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr;

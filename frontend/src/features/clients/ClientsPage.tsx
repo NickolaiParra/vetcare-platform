@@ -2,18 +2,27 @@ import { useDeferredValue, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
 import type { Owner } from '../../api/clients'
+import { hasAnyRole, ROLES } from '../../auth/roles'
+import { useCurrentUser } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Badge, Card } from '../../components/Feedback'
 import { TextField } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
 import { useOwnerSearch } from './hooks'
+import { OwnerFormModal } from './OwnerFormModal'
 
 const PAGE_SIZE = 20
+// Registrar propietarios es de recepción y administración (US_RECEPTIONIST_01, igual que la API).
+const REGISTRATION_ROLES = [ROLES.RECEPTIONIST, ROLES.ADMINISTRATOR]
 
 /** Clientes y pacientes: búsqueda de propietarios y sus mascotas (US_RECEPTIONIST_03). */
 export function ClientsPage() {
   const navigate = useNavigate()
+  const user = useCurrentUser()
+  const canRegister = Boolean(user && hasAnyRole(user.roles, REGISTRATION_ROLES))
+  const [registering, setRegistering] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const deferredSearch = useDeferredValue(search).trim()
@@ -78,7 +87,20 @@ export function ClientsPage() {
       <PageHeader
         title="Clientes y pacientes"
         subtitle="Busca propietarios por nombre, cédula o nombre de su mascota."
+        actions={
+          canRegister && (
+            <Button icon="plus" onClick={() => setRegistering(true)}>
+              Registrar propietario
+            </Button>
+          )
+        }
       />
+
+      {notice && (
+        <div className="page-notice">
+          <Alert tone="success">{notice}</Alert>
+        </div>
+      )}
 
       <Card>
         <div className="filters">
@@ -124,6 +146,21 @@ export function ClientsPage() {
           </div>
         )}
       </Card>
+
+      {registering && (
+        <OwnerFormModal
+          onClose={() => setRegistering(false)}
+          onSaved={(owner) => {
+            setRegistering(false)
+            const pets = owner.pets.length
+            setNotice(
+              `${owner.first_name} ${owner.last_name} quedó registrado` +
+                (pets ? ` con ${pets} mascota${pets === 1 ? '' : 's'}.` : '.'),
+            )
+            setSearch(owner.national_id)
+          }}
+        />
+      )}
     </>
   )
 }
