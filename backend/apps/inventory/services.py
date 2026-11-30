@@ -90,6 +90,13 @@ def purchase_receipt_queryset():
     )
 
 
+def inventory_batch_queryset():
+    return (
+        InventoryBatch.objects.select_related("item", "item__supplier")
+        .order_by("expiration_date", "item__name", "lot_number")
+    )
+
+
 @transaction.atomic
 def create_purchase_receipt(
     *,
@@ -99,6 +106,10 @@ def create_purchase_receipt(
     items: list[dict],
     notes: str = "",
 ) -> PurchaseReceipt:
+    if not supplier.is_active:
+        raise InventoryBusinessRuleError(
+            "No se pueden registrar compras para un proveedor inactivo."
+        )
     if PurchaseReceipt.objects.filter(supplier=supplier, receipt_number=receipt_number).exists():
         raise InventoryBusinessRuleError(
             "Ya existe una recepción con ese número para este proveedor."
