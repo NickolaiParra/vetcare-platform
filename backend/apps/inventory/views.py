@@ -3,9 +3,11 @@
 Solo validan la entrada, llaman a services y responden.
 """
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.models import RoleName
 from apps.accounts.permissions import HasRole
@@ -13,6 +15,7 @@ from apps.accounts.permissions import HasRole
 from . import services
 from .serializers import (
     InventoryBatchReadSerializer,
+    InventoryDashboardSerializer,
     InventoryItemSerializer,
     PurchaseReceiptSerializer,
     SupplierSerializer,
@@ -118,3 +121,15 @@ class InventoryBatchViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
 
     def get_queryset(self):
         return services.inventory_batch_queryset()
+
+
+class InventoryDashboardView(APIView):
+    permission_classes = [HasRole(RoleName.ADMINISTRATOR)]
+
+    @extend_schema(
+        summary="Consultar el tablero de alertas de inventario",
+        responses=InventoryDashboardSerializer,
+    )
+    def get(self, request):
+        serializer = InventoryDashboardSerializer(services.inventory_dashboard())
+        return Response(serializer.data)

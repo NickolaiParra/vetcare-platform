@@ -219,6 +219,13 @@ class StockAlert(models.Model):
         ordering = ["-generated_at"]
         verbose_name = "alerta de stock"
         verbose_name_plural = "alertas de stock"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["item", "alert_type"],
+                condition=models.Q(resolved_at__isnull=True),
+                name="uniq_open_alert_item_type",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.item.name} · {self.get_alert_type_display()}"
