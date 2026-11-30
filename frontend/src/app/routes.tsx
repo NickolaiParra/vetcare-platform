@@ -4,6 +4,8 @@ import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
 import { ClientsPage } from '../features/clients/ClientsPage'
 import { OwnerDetailPage } from '../features/clients/OwnerDetailPage'
+import { PatientHistoryPage } from '../features/clinical/PatientHistoryPage'
+import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { StaffPage } from '../features/staff/StaffPage'
@@ -35,6 +37,7 @@ export function activeParent(routes: AppRoute[], pathname: string): string | und
 }
 
 const { ADMINISTRATOR, VETERINARIAN, RECEPTIONIST, ASSISTANT, OWNER } = ROLES
+const CLINICAL_ROLES = [VETERINARIAN, ASSISTANT]
 
 /**
  * Pantallas del personal (menú lateral). Para agregar una pantalla:
@@ -72,8 +75,17 @@ export const STAFF_ROUTES: AppRoute[] = [
     path: '/historias',
     label: 'Historias clínicas',
     icon: 'clipboard',
-    roles: [VETERINARIAN],
-    element: <PlaceholderPage title="Historias clínicas" description="Consultas, vacunas y prescripciones." />,
+    // El veterinario escribe la historia y el asistente la consulta (FR_21).
+    roles: CLINICAL_ROLES,
+    element: <PatientSearchPage />,
+  },
+  {
+    path: '/historias/mascota/:petId',
+    label: 'Historia del paciente',
+    icon: 'clipboard',
+    roles: CLINICAL_ROLES,
+    element: <PatientHistoryPage />,
+    parent: '/historias',
   },
   {
     path: '/hospitalizacion',

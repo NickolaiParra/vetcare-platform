@@ -13,6 +13,8 @@ import { useOwner } from './hooks'
 import { PetFormModal } from './PetFormModal'
 
 const REGISTRATION_ROLES = [ROLES.RECEPTIONIST, ROLES.ADMINISTRATOR]
+// Solo el veterinario y el asistente ven datos clínicos (FR_21).
+const CLINICAL_ROLES = [ROLES.VETERINARIAN, ROLES.ASSISTANT]
 
 /** Detalle de un propietario con sus mascotas (US_RECEPTIONIST_01, US_RECEPTIONIST_03). */
 export function OwnerDetailPage() {
@@ -36,6 +38,7 @@ export function OwnerDetailPage() {
 
   const data = owner.data
   const canRegister = Boolean(user && hasAnyRole(user.roles, REGISTRATION_ROLES))
+  const canSeeHistory = Boolean(user && hasAnyRole(user.roles, CLINICAL_ROLES))
 
   const columns: Column<Pet>[] = [
     {
@@ -75,6 +78,20 @@ export function OwnerDetailPage() {
         <Badge tone={pet.status === 'ACTIVE' ? 'success' : 'neutral'}>{PET_STATUS_LABELS[pet.status]}</Badge>
       ),
     },
+    ...(canSeeHistory
+      ? [
+          {
+            key: 'actions',
+            header: 'Acciones',
+            align: 'right' as const,
+            render: (pet: Pet) => (
+              <Button size="sm" variant="secondary" onClick={() => navigate(`/historias/mascota/${pet.id}`)}>
+                Historia clínica
+              </Button>
+            ),
+          },
+        ]
+      : []),
   ]
 
   return (
