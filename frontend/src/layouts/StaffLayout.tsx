@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { STAFF_ROUTES } from '../app/routes'
+import { activeParent, menuRoutes, STAFF_ROUTES } from '../app/routes'
 import { useMe } from '../auth/hooks'
 import { hasAnyRole } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
@@ -27,7 +27,8 @@ export function StaffLayout() {
     setMenuOpen(false)
   }
 
-  const items = STAFF_ROUTES.filter((route) => user && hasAnyRole(user.roles, route.roles))
+  const items = menuRoutes(STAFF_ROUTES).filter((route) => user && hasAnyRole(user.roles, route.roles))
+  const parent = activeParent(STAFF_ROUTES, location.pathname)
 
   return (
     <div className="staff-shell">
@@ -45,7 +46,12 @@ export function StaffLayout() {
         </div>
         <nav className="sidebar-nav">
           {items.map((item) => (
-            <NavLink key={item.path} to={item.path} end className="nav-item">
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end
+              className={({ isActive }) => `nav-item ${isActive || item.path === parent ? 'active' : ''}`}
+            >
               <Icon name={item.icon} />
               <span>{item.label}</span>
             </NavLink>

@@ -264,6 +264,21 @@ a {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
+.field-warning {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--warning-text);
+}
+.field-warn .input {
+  border-color: var(--warning-text);
+  background: var(--warning-bg);
+}
+.textarea {
+  min-height: 96px;
+  padding: 0.75rem 1rem;
+  resize: vertical;
+  line-height: 1.5;
+}
 .input-wrap {
   position: relative;
 }
@@ -943,6 +958,41 @@ a {
 }
 .checkbox input {
   accent-color: var(--primary);
+}
+/* Bloque repetible dentro de un formulario (p. ej. cada mascota al registrar al propietario). */
+.subform {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+}
+.subform-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+/* Datos en pares etiqueta/valor (p. ej. el contacto del propietario). */
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem 1.5rem;
+  margin: 0;
+}
+.info-grid dt {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.info-grid dd {
+  margin: 0.2rem 0 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+/* Textos largos (diagnóstico, tratamiento): un campo por fila. */
+.info-grid-wide {
+  grid-template-columns: 1fr;
 }
 .filters {
   display: grid;

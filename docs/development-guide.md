@@ -168,13 +168,6 @@ Rules:
 - Receptionists, administrators and owners cannot see clinical data. The owner's simplified summary (FR_22) is a separate endpoint.
 - Vaccinations (FR_24) come with T39 and prescriptions with T40.
 
-## Pharmacy stock alerts
-
-The Administrator dashboard uses `GET /api/inventory/dashboard/` (FR_57, FR_60, BR_30, BR_31). It returns open alert counts and their inventory item, available quantity, minimum threshold, supplier contact details, and—when applicable—the nearest expiring lot. Only Administrators can access it.
-
-- A successful stock deduction creates one open `LOW_STOCK` alert per item when the remaining quantity is strictly below its minimum threshold. This applies to every item type. Replenishment resolves that alert once stock reaches the threshold again.
-- Expiration alerts are created for medicine and vaccine batches with remaining stock whose expiration date is within the next **30 calendar days**. Already-expired batches with remaining stock are included. The dashboard does not schedule this work automatically; run `python manage.py generate_expiration_alerts` manually to create new alerts and resolve stale ones.
-- Open alerts are unique per item and alert type. Resolved alerts remain in the database as history and are not included in dashboard counts.
 ### Audit log
 
 Every view or change of a clinical record is stored in `audit_log` with the user, the action and the time (NFR_20, BR_12). Each entry points to the exact version that was seen or written.
@@ -191,6 +184,14 @@ Every view or change of a clinical record is stored in `audit_log` with the user
 - Denied requests (`401`, `403`, `404`) and the form endpoint are not logged, because no clinical data is shown.
 - New endpoints that show or change clinical records must call `services.log_access(user, records, action)`.
 - The log is read-only, also in the Django admin (*Historia clínica → Bitácora de auditoría*).
+
+## Pharmacy stock alerts
+
+The Administrator dashboard uses `GET /api/inventory/dashboard/` (FR_57, FR_60, BR_30, BR_31). It returns open alert counts and their inventory item, available quantity, minimum threshold, supplier contact details, and—when applicable—the nearest expiring lot. Only Administrators can access it.
+
+- A successful stock deduction creates one open `LOW_STOCK` alert per item when the remaining quantity is strictly below its minimum threshold. This applies to every item type. Replenishment resolves that alert once stock reaches the threshold again.
+- Expiration alerts are created for medicine and vaccine batches with remaining stock whose expiration date is within the next **30 calendar days**. Already-expired batches with remaining stock are included. The dashboard does not schedule this work automatically; run `python manage.py generate_expiration_alerts` manually to create new alerts and resolve stale ones.
+- Open alerts are unique per item and alert type. Resolved alerts remain in the database as history and are not included in dashboard counts.
 
 ## Frontend
 
@@ -217,5 +218,6 @@ Conventions:
 
 1. Create the component in `src/features/<module>/`.
 2. Add an entry to `STAFF_ROUTES` (or `OWNER_ROUTES`) in `src/app/routes.tsx` with its path, label, icon and allowed roles.
+3. For a detail screen that must not appear in the menu (one owner, one consultation), add `parent` with the path of its menu entry, for example `{ path: '/clientes/:ownerId', parent: '/clientes', ... }`. While it is open, that menu entry is shown as active.
 
 The side menu and the role check are generated from that list. Hiding a screen in the menu is only a convenience: the API must still protect the endpoint with the RBAC permissions described above.
