@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { matchPath } from 'react-router'
 import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
+import { ClientsPage } from '../features/clients/ClientsPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { StaffPage } from '../features/staff/StaffPage'
@@ -54,8 +55,9 @@ export const STAFF_ROUTES: AppRoute[] = [
     path: '/clientes',
     label: 'Clientes y pacientes',
     icon: 'users',
-    roles: [RECEPTIONIST, VETERINARIAN],
-    element: <PlaceholderPage title="Clientes y pacientes" description="Registro de propietarios y mascotas." />,
+    // Todo el personal busca propietarios (FR_25); registrar lo controla la pantalla y la API.
+    roles: STAFF_ROLES,
+    element: <ClientsPage />,
   },
   {
     path: '/historias',
