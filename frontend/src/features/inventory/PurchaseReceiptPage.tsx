@@ -6,8 +6,6 @@ import {
 } from '../../api/client'
 import {
   createPurchaseReceipt,
-  listAllInventoryItems,
-  listAllSuppliers,
   listPurchaseReceipts,
   type InventoryItem,
   type PurchaseReceipt,
@@ -18,6 +16,11 @@ import { Alert, Card, Spinner } from '../../components/Feedback'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Form, Select, TextField } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
+import {
+  inventoryQueryKeys,
+  useInventoryItems,
+  useInventorySuppliers,
+} from './hooks'
 
 interface ReceiptLineDraft {
   item: string
@@ -38,14 +41,8 @@ function itemTypeLabel(itemType: InventoryItem['item_type']): string {
 
 export function PurchaseReceiptPage() {
   const queryClient = useQueryClient()
-  const suppliers = useQuery({
-    queryKey: ['inventory', 'all-suppliers'],
-    queryFn: listAllSuppliers,
-  })
-  const items = useQuery({
-    queryKey: ['inventory', 'all-items'],
-    queryFn: listAllInventoryItems,
-  })
+  const suppliers = useInventorySuppliers()
+  const items = useInventoryItems()
   const receipts = useQuery({
     queryKey: ['inventory', 'receipts'],
     queryFn: listPurchaseReceipts,
@@ -61,7 +58,8 @@ export function PurchaseReceiptPage() {
     mutationFn: createPurchaseReceipt,
     onSuccess: async (receipt) => {
       await queryClient.invalidateQueries({ queryKey: ['inventory', 'receipts'] })
-      await queryClient.invalidateQueries({ queryKey: ['inventory', 'all-items'] })
+      await queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.items })
+      await queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.batches })
       setSuccess(
         `Recepción ${receipt.receipt_number} registrada con ${receipt.batches.length} lotes.`,
       )
@@ -75,7 +73,7 @@ export function PurchaseReceiptPage() {
   })
 
   const supplierOptions =
-    suppliers.data?.map((supplier: Supplier) => ({
+    suppliers.data?.filter((supplier: Supplier) => supplier.is_active).map((supplier: Supplier) => ({
       value: String(supplier.id),
       label: supplier.name,
     })) ?? []

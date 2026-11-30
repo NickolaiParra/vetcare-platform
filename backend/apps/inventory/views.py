@@ -11,7 +11,12 @@ from apps.accounts.models import RoleName
 from apps.accounts.permissions import HasRole
 
 from . import services
-from .serializers import InventoryItemSerializer, PurchaseReceiptSerializer, SupplierSerializer
+from .serializers import (
+    InventoryBatchReadSerializer,
+    InventoryItemSerializer,
+    PurchaseReceiptSerializer,
+    SupplierSerializer,
+)
 
 
 class SupplierViewSet(
@@ -105,3 +110,11 @@ class PurchaseReceiptViewSet(
             )
         except services.InventoryBusinessRuleError as exc:
             raise ValidationError({"detail": str(exc), "code": "business_rule"}) from exc
+
+
+class InventoryBatchViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    permission_classes = [HasRole(RoleName.ADMINISTRATOR, RoleName.ASSISTANT)]
+    serializer_class = InventoryBatchReadSerializer
+
+    def get_queryset(self):
+        return services.inventory_batch_queryset()
