@@ -164,9 +164,26 @@ Rules:
 - `species_details` only accepts the fields of the pet's species group (`DOG`, `CAT`, `EXOTIC`). The fields, their types and limits, and the normal vital sign ranges per species are defined in `apps/clinical/species_fields.py`. Change them there; the form endpoint and the validation read from it.
 - Vital signs outside the normal range are saved and reported in `out_of_range`, for example `{"temperature": "HIGH"}`. Only impossible values are rejected (`VITAL_LIMITS`, e.g. a temperature of 80 °C).
 - Only the latest version can be corrected. Correcting an older one gets `400` with `code: "business_rule"`. Each version is signed by the veterinarian who wrote it (`veterinarian`).
-- There are no endpoints to edit or delete consultations, and the database protects corrected versions from deletion.
+- There are no endpoints to edit or delete consultations, and the database protects corrected versions from deletion. In the Django admin consultations are read-only.
 - Receptionists, administrators and owners cannot see clinical data. The owner's simplified summary (FR_22) is a separate endpoint.
 - Vaccinations (FR_24) come with T39 and prescriptions with T40.
+
+### Audit log
+
+Every view or change of a clinical record is stored in `audit_log` with the user, the action and the time (NFR_20, BR_12). Each entry points to the exact version that was seen or written.
+
+| Event | Action |
+|---|---|
+| `POST /api/clinical/consultations/` | `CREATE` on version 1 |
+| `POST /api/clinical/consultations/<id>/correct/` | `CORRECT` on the new version |
+| `GET /api/clinical/consultations/<id>/` | `VIEW` on that version |
+| `GET /api/clinical/pets/<id>/history/` | One `VIEW` for each consultation in the response |
+| Opening a consultation in the Django admin | `VIEW` |
+
+- `CREATE` and `CORRECT` are saved in the same transaction as the consultation: if the log cannot be written, the consultation is not saved either.
+- Denied requests (`401`, `403`, `404`) and the form endpoint are not logged, because no clinical data is shown.
+- New endpoints that show or change clinical records must call `services.log_access(user, records, action)`.
+- The log is read-only, also in the Django admin (*Historia clínica → Bitácora de auditoría*).
 
 ## Frontend
 
