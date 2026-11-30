@@ -4,6 +4,7 @@ import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
 import { ClientsPage } from '../features/clients/ClientsPage'
 import { OwnerDetailPage } from '../features/clients/OwnerDetailPage'
+import { NewConsultationPage } from '../features/clinical/NewConsultationPage'
 import { PatientHistoryPage } from '../features/clinical/PatientHistoryPage'
 import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
@@ -85,6 +86,15 @@ export const STAFF_ROUTES: AppRoute[] = [
     icon: 'clipboard',
     roles: CLINICAL_ROLES,
     element: <PatientHistoryPage />,
+    parent: '/historias',
+  },
+  {
+    path: '/historias/mascota/:petId/nueva',
+    label: 'Nueva consulta',
+    icon: 'clipboard',
+    // Solo el veterinario abre consultas (FR_20).
+    roles: [VETERINARIAN],
+    element: <NewConsultationPage />,
     parent: '/historias',
   },
   {

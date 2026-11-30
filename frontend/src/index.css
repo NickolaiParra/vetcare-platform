@@ -264,6 +264,21 @@ a {
   font-size: 0.8rem;
   color: var(--text-muted);
 }
+.field-warning {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--warning-text);
+}
+.field-warn .input {
+  border-color: var(--warning-text);
+  background: var(--warning-bg);
+}
+.textarea {
+  min-height: 96px;
+  padding: 0.75rem 1rem;
+  resize: vertical;
+  line-height: 1.5;
+}
 .input-wrap {
   position: relative;
 }

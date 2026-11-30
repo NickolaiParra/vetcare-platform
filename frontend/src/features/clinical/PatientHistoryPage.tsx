@@ -1,7 +1,10 @@
-import { useNavigate, useParams } from 'react-router'
+import { useState } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
 import { PET_STATUS_LABELS } from '../../api/clients'
 import type { Consultation } from '../../api/clinical'
+import { hasAnyRole, ROLES } from '../../auth/roles'
+import { useCurrentUser } from '../../auth/store'
 import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
@@ -13,6 +16,10 @@ import { usePatientHistory } from './hooks'
 export function PatientHistoryPage() {
   const { petId = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const user = useCurrentUser()
+  const isVet = Boolean(user && hasAnyRole(user.roles, [ROLES.VETERINARIAN]))
+  const [notice] = useState((location.state as { notice?: string } | null)?.notice)
   const history = usePatientHistory(petId)
 
   if (history.isPending) return <Spinner />
@@ -72,11 +79,24 @@ export function PatientHistoryPage() {
         }
         subtitle={`${patient.species}${patient.breed ? ` · ${patient.breed}` : ''} · Propietario: ${patient.owner.first_name} ${patient.owner.last_name}`}
         actions={
-          <Button variant="ghost" onClick={() => navigate('/historias')}>
-            Buscar otro paciente
-          </Button>
+          <>
+            <Button variant="ghost" onClick={() => navigate('/historias')}>
+              Buscar otro paciente
+            </Button>
+            {isVet && (
+              <Button icon="plus" onClick={() => navigate(`/historias/mascota/${petId}/nueva`)}>
+                Nueva consulta
+              </Button>
+            )}
+          </>
         }
       />
+
+      {notice && (
+        <div className="page-notice">
+          <Alert tone="success">{notice}</Alert>
+        </div>
+      )}
 
       {patient.allergies && (
         <div className="page-notice">
