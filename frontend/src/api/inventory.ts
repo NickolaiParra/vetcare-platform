@@ -69,6 +69,34 @@ export interface InventoryBatch {
   quantity_remaining: number
 }
 
+export type InventoryAlertType = 'LOW_STOCK' | 'EXPIRATION'
+
+export interface ExpiringBatchAlert {
+  lot_number: string
+  expiration_date: string
+  quantity_remaining: number
+  days_until_expiration: number
+}
+
+export interface InventoryAlert {
+  id: string
+  alert_type: InventoryAlertType
+  generated_at: string
+  item: InventoryItem['id']
+  item_name: string
+  item_type: InventoryItemType
+  available_quantity: number
+  minimum_threshold: number
+  supplier: Pick<Supplier, 'name' | 'contact_name' | 'email' | 'phone' | 'address'>
+  expiration_batch: ExpiringBatchAlert | null
+}
+
+export interface InventoryDashboard {
+  low_stock_count: number
+  expiration_count: number
+  alerts: InventoryAlert[]
+}
+
 export interface PurchaseReceipt {
   id: string
   supplier: number
@@ -89,6 +117,7 @@ export interface InventoryPage<T> {
 const SUPPLIERS_URL = '/inventory/suppliers/'
 const ITEMS_URL = '/inventory/items/'
 const BATCHES_URL = '/inventory/batches/'
+const DASHBOARD_URL = '/inventory/dashboard/'
 const RECEIPTS_URL = '/inventory/receipts/'
 
 export async function listSuppliers(): Promise<InventoryPage<Supplier>> {
@@ -143,6 +172,11 @@ export async function listAllInventoryItems(): Promise<InventoryItem[]> {
 
 export async function listAllInventoryBatches(): Promise<InventoryBatch[]> {
   return listAll<InventoryBatch>(BATCHES_URL)
+}
+
+export async function getInventoryDashboard(): Promise<InventoryDashboard> {
+  const { data } = await api.get<InventoryDashboard>(DASHBOARD_URL)
+  return data
 }
 
 export async function getInventoryItem(id: string): Promise<InventoryItem> {

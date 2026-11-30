@@ -1,8 +1,10 @@
 """Serializers (DTO de entrada y salida) del módulo Farmacia e inventario."""
 
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .models import InventoryBatch, InventoryItem, PurchaseReceipt, Supplier
+from .models import InventoryBatch, InventoryItem, PurchaseReceipt, StockAlert, Supplier
 
 
 class SupplierSerializer(serializers.ModelSerializer):
@@ -61,6 +63,68 @@ class InventoryBatchReadSerializer(serializers.ModelSerializer):
             "quantity_remaining",
         ]
         read_only_fields = fields
+
+
+class SupplierContactSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Supplier
+        fields = ["name", "contact_name", "email", "phone", "address"]
+
+
+class ExpirationBatchSerializer(serializers.Serializer):
+    lot_number = serializers.CharField()
+    expiration_date = serializers.DateField()
+    quantity_remaining = serializers.IntegerField()
+    days_until_expiration = serializers.IntegerField()
+
+
+class StockAlertSerializer(serializers.ModelSerializer):
+    item = serializers.UUIDField(source="item_id", read_only=True)
+    item_name = serializers.CharField(source="item.name", read_only=True)
+    item_type = serializers.CharField(source="item.item_type", read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
+    minimum_threshold = serializers.IntegerField(source="item.minimum_threshold", read_only=True)
+    supplier = SupplierContactSerializer(source="item.supplier", read_only=True)
+    expiration_batch = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockAlert
+        fields = [
+            "id",
+            "alert_type",
+            "generated_at",
+            "item",
+            "item_name",
+            "item_type",
+            "available_quantity",
+            "minimum_threshold",
+            "supplier",
+            "expiration_batch",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(ExpirationBatchSerializer(allow_null=True))
+    def get_expiration_batch(self, alert):
+        if alert.alert_type != "EXPIRATION":
+            return None
+        batches = getattr(alert.item, "alert_expiring_batches", [])
+        if not batches:
+            return None
+
+        batch = batches[0]
+        days_until_expiration = (batch.expiration_date - timezone.localdate()).days
+        return {
+            "lot_number": batch.lot_number,
+            "expiration_date": batch.expiration_date,
+            "quantity_remaining": batch.quantity_remaining,
+            "days_until_expiration": days_until_expiration,
+        }
+
+
+class InventoryDashboardSerializer(serializers.Serializer):
+    low_stock_count = serializers.IntegerField()
+    expiration_count = serializers.IntegerField()
+    alerts = StockAlertSerializer(many=True)
 
 
 class PurchaseReceiptSerializer(serializers.ModelSerializer):

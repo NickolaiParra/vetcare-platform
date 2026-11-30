@@ -60,6 +60,7 @@ export function PurchaseReceiptPage() {
       await queryClient.invalidateQueries({ queryKey: ['inventory', 'receipts'] })
       await queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.items })
       await queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.batches })
+      await queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.dashboard })
       setSuccess(
         `Recepción ${receipt.receipt_number} registrada con ${receipt.batches.length} lotes.`,
       )

@@ -1,7 +1,11 @@
 """Lógica de negocio del módulo Farmacia e inventario. Las vistas llaman a estas funciones."""
 
+from datetime import date, timedelta
+
 from django.db import transaction
-from django.db.models import ProtectedError
+from django.db.models import Prefetch, ProtectedError, Sum
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from apps.accounts.models import User
 
@@ -9,10 +13,16 @@ from .models import (
     ConsumptionOrigin,
     InventoryBatch,
     InventoryItem,
+    InventoryItemType,
     PurchaseReceipt,
+    StockAlert,
+    StockAlertType,
     StockConsumption,
     Supplier,
 )
+
+EXPIRATION_ALERT_WINDOW_DAYS = 30
+EXPIRATION_ALERT_ITEM_TYPES = (InventoryItemType.MEDICINE, InventoryItemType.VACCINE)
 
 
 class InventoryBusinessRuleError(Exception):
@@ -98,6 +108,91 @@ def inventory_batch_queryset():
 
 
 @transaction.atomic
+def sync_low_stock_alert(
+    item: InventoryItem, available_quantity: int | None = None
+) -> tuple[bool, int]:
+    if available_quantity is None:
+        available_quantity = item.batches.aggregate(total=Sum("quantity_remaining"))["total"] or 0
+
+    open_alerts = StockAlert.objects.filter(
+        item=item,
+        alert_type=StockAlertType.LOW_STOCK,
+        resolved_at__isnull=True,
+    )
+    if available_quantity < item.minimum_threshold:
+        _, created = StockAlert.objects.get_or_create(
+            item=item,
+            alert_type=StockAlertType.LOW_STOCK,
+            resolved_at=None,
+        )
+        return created, 0
+
+    return False, open_alerts.update(resolved_at=timezone.now())
+
+
+@transaction.atomic
+def generate_expiration_alerts(*, today: date | None = None) -> tuple[int, int]:
+    today = today or timezone.localdate()
+    cutoff_date = today + timedelta(days=EXPIRATION_ALERT_WINDOW_DAYS)
+    expiring_item_ids = set(
+        InventoryBatch.objects.filter(
+            item__item_type__in=EXPIRATION_ALERT_ITEM_TYPES,
+            quantity_remaining__gt=0,
+            expiration_date__lte=cutoff_date,
+        )
+        .values_list("item_id", flat=True)
+        .distinct()
+    )
+
+    created = 0
+    for item in InventoryItem.objects.filter(pk__in=expiring_item_ids):
+        _, was_created = StockAlert.objects.get_or_create(
+            item=item,
+            alert_type=StockAlertType.EXPIRATION,
+            resolved_at=None,
+        )
+        created += was_created
+
+    resolved = StockAlert.objects.filter(
+        alert_type=StockAlertType.EXPIRATION,
+        resolved_at__isnull=True,
+    ).exclude(item_id__in=expiring_item_ids).update(resolved_at=timezone.now())
+    return created, resolved
+
+
+def inventory_dashboard(*, today: date | None = None) -> dict:
+    today = today or timezone.localdate()
+    cutoff_date = today + timedelta(days=EXPIRATION_ALERT_WINDOW_DAYS)
+    expiring_batches = InventoryBatch.objects.filter(
+        item__item_type__in=EXPIRATION_ALERT_ITEM_TYPES,
+        quantity_remaining__gt=0,
+        expiration_date__lte=cutoff_date,
+    ).order_by("expiration_date", "lot_number")
+    alerts = list(
+        StockAlert.objects.filter(resolved_at__isnull=True)
+        .select_related("item", "item__supplier")
+        .annotate(available_quantity=Coalesce(Sum("item__batches__quantity_remaining"), 0))
+        .prefetch_related(
+            Prefetch(
+                "item__batches",
+                queryset=expiring_batches,
+                to_attr="alert_expiring_batches",
+            )
+        )
+        .order_by("alert_type", "generated_at")
+    )
+    return {
+        "low_stock_count": sum(
+            alert.alert_type == StockAlertType.LOW_STOCK for alert in alerts
+        ),
+        "expiration_count": sum(
+            alert.alert_type == StockAlertType.EXPIRATION for alert in alerts
+        ),
+        "alerts": alerts,
+    }
+
+
+@transaction.atomic
 def create_purchase_receipt(
     *,
     supplier: Supplier,
@@ -151,6 +246,9 @@ def create_purchase_receipt(
             for line in items
         ]
     )
+    unique_items = {line["item"].pk: line["item"] for line in items}
+    for item in unique_items.values():
+        sync_low_stock_alert(item)
     return purchase_receipt_queryset().get(pk=receipt.pk)
 
 
@@ -202,4 +300,5 @@ class InventoryService:
             if remaining == 0:
                 break
 
+        sync_low_stock_alert(item, available - quantity)
         return consumptions
