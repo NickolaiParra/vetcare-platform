@@ -22,7 +22,6 @@ export function ClientsPage() {
   const user = useCurrentUser()
   const canRegister = Boolean(user && hasAnyRole(user.roles, REGISTRATION_ROLES))
   const [registering, setRegistering] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const deferredSearch = useDeferredValue(search).trim()
@@ -96,12 +95,6 @@ export function ClientsPage() {
         }
       />
 
-      {notice && (
-        <div className="page-notice">
-          <Alert tone="success">{notice}</Alert>
-        </div>
-      )}
-
       <Card>
         <div className="filters">
           <TextField
@@ -151,13 +144,11 @@ export function ClientsPage() {
         <OwnerFormModal
           onClose={() => setRegistering(false)}
           onSaved={(owner) => {
-            setRegistering(false)
             const pets = owner.pets.length
-            setNotice(
+            const notice =
               `${owner.first_name} ${owner.last_name} quedó registrado` +
-                (pets ? ` con ${pets} mascota${pets === 1 ? '' : 's'}.` : '.'),
-            )
-            setSearch(owner.national_id)
+              (pets ? ` con ${pets} mascota${pets === 1 ? '' : 's'}.` : '.')
+            navigate(`/clientes/${owner.id}`, { state: { notice } })
           }}
         />
       )}

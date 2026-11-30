@@ -3,6 +3,7 @@ import { matchPath } from 'react-router'
 import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
 import { ClientsPage } from '../features/clients/ClientsPage'
+import { OwnerDetailPage } from '../features/clients/OwnerDetailPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { StaffPage } from '../features/staff/StaffPage'
@@ -58,6 +59,14 @@ export const STAFF_ROUTES: AppRoute[] = [
     // Todo el personal busca propietarios (FR_25); registrar lo controla la pantalla y la API.
     roles: STAFF_ROLES,
     element: <ClientsPage />,
+  },
+  {
+    path: '/clientes/:ownerId',
+    label: 'Propietario',
+    icon: 'users',
+    roles: STAFF_ROLES,
+    element: <OwnerDetailPage />,
+    parent: '/clientes',
   },
   {
     path: '/historias',
