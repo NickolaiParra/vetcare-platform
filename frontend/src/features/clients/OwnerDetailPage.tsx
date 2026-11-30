@@ -159,9 +159,9 @@ export function OwnerDetailPage() {
               {data.has_portal_account ? (
                 <span className="badge-list">
                   {data.portal_account_active ? (
-                    <Badge tone="success">Cuenta activa</Badge>
+                    <Badge tone="success">Activa</Badge>
                   ) : (
-                    <Badge tone="neutral">Acceso desactivado</Badge>
+                    <Badge tone="neutral">Desactivada</Badge>
                   )}
                   {canRegister && (
                     <Button
@@ -172,7 +172,7 @@ export function OwnerDetailPage() {
                         data.portal_account_active ? setConfirmingAccess(true) : access.mutate(true)
                       }
                     >
-                      {data.portal_account_active ? 'Desactivar acceso' : 'Reactivar acceso'}
+                      {data.portal_account_active ? 'Desactivar' : 'Activar'}
                     </Button>
                   )}
                 </span>
@@ -198,7 +198,7 @@ export function OwnerDetailPage() {
 
       {confirmingAccess && (
         <Modal
-          title="¿Desactivar el acceso al portal?"
+          title="¿Desactivar esta cuenta?"
           onClose={() => setConfirmingAccess(false)}
           footer={
             <>
@@ -206,7 +206,7 @@ export function OwnerDetailPage() {
                 Cancelar
               </Button>
               <Button variant="danger" loading={access.isPending} onClick={() => access.mutate(false)}>
-                Desactivar acceso
+                Desactivar
               </Button>
             </>
           }
