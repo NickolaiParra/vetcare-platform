@@ -45,6 +45,8 @@ export interface Owner {
   address: string
   preferred_contact_channel: ContactChannel
   has_portal_account: boolean
+  /** Si la cuenta del portal está activa; null si todavía no tiene cuenta. */
+  portal_account_active: boolean | null
   created_at: string
   pets: Pet[]
 }
@@ -104,5 +106,13 @@ export async function inviteOwner(ownerId: string): Promise<{ detail: string }> 
 
 export async function listSpecies(): Promise<Species[]> {
   const { data } = await api.get<Species[]>('/clients/species/')
+  return data
+}
+
+/** Desactiva o reactiva el acceso del propietario al portal. Su ficha y mascotas se conservan. */
+export async function setOwnerPortalAccess(ownerId: string, active: boolean): Promise<{ detail: string }> {
+  const { data } = await api.post<{ detail: string }>(
+    `/accounts/owners/${ownerId}/${active ? 'activate' : 'deactivate'}/`,
+  )
   return data
 }

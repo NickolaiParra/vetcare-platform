@@ -230,3 +230,86 @@ def test_activacion_exige_aceptar_la_politica(api, registered_owner):
     assert response.status_code == 201
     registered_owner.refresh_from_db()
     assert registered_owner.user.terms_accepted_at is not None
+
+
+# --- Desactivar y reactivar el acceso al portal ---------------------------------------
+
+
+@pytest.fixture
+def owner_with_account(api):
+    api.post(REGISTER, registration(), format="json")
+    return Owner.objects.get(national_id="1020304050")
+
+
+def staff_client(role):
+    services.create_user(
+        email=f"{role.lower()}@vetcare.co",
+        password=PASSWORD,
+        first_name="S",
+        last_name="T",
+        roles=[role],
+    )
+    client = APIClient()
+    tokens = services.login(email=f"{role.lower()}@vetcare.co", password=PASSWORD)
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.access}")
+    return client
+
+
+@pytest.mark.parametrize("role", [RoleName.RECEPTIONIST, RoleName.ADMINISTRATOR])
+def test_desactivar_acceso_al_portal(owner_with_account, role):
+    owner_session = services.login(email="emma@correo.co", password=PASSWORD)
+    owner_client = APIClient()
+    owner_client.credentials(HTTP_AUTHORIZATION=f"Bearer {owner_session.access}")
+
+    response = staff_client(role).post(f"/api/accounts/owners/{owner_with_account.pk}/deactivate/")
+    assert response.status_code == 200
+
+    owner_with_account.user.refresh_from_db()
+    assert owner_with_account.user.is_active is False
+    # Pierde el acceso al instante y no puede volver a entrar.
+    assert owner_client.get("/api/accounts/me/").status_code == 401
+    with pytest.raises(services.InvalidCredentials):
+        services.login(email="emma@correo.co", password=PASSWORD)
+    # La ficha se conserva.
+    assert Owner.objects.filter(pk=owner_with_account.pk).exists()
+
+
+def test_reactivar_acceso_al_portal(owner_with_account):
+    client = staff_client(RoleName.RECEPTIONIST)
+    client.post(f"/api/accounts/owners/{owner_with_account.pk}/deactivate/")
+    response = client.post(f"/api/accounts/owners/{owner_with_account.pk}/activate/")
+    assert response.status_code == 200
+    assert services.login(email="emma@correo.co", password=PASSWORD).user.is_active
+
+
+def test_el_detalle_muestra_si_la_cuenta_esta_activa(owner_with_account, registered_owner):
+    client = staff_client(RoleName.RECEPTIONIST)
+    url = f"/api/clients/owners/{owner_with_account.pk}/"
+    assert client.get(url).json()["portal_account_active"] is True
+    client.post(f"/api/accounts/owners/{owner_with_account.pk}/deactivate/")
+    assert client.get(url).json()["portal_account_active"] is False
+    sin_cuenta = client.get(f"/api/clients/owners/{registered_owner.pk}/").json()
+    assert sin_cuenta["portal_account_active"] is None
+
+
+def test_no_se_desactiva_un_propietario_sin_cuenta(registered_owner):
+    response = staff_client(RoleName.RECEPTIONIST).post(
+        f"/api/accounts/owners/{registered_owner.pk}/deactivate/"
+    )
+    assert response.status_code == 400
+
+
+def test_veterinario_no_puede_desactivar(owner_with_account):
+    response = staff_client(RoleName.VETERINARIAN).post(
+        f"/api/accounts/owners/{owner_with_account.pk}/deactivate/"
+    )
+    assert response.status_code == 403
+
+
+def test_cuenta_que_tambien_es_del_personal_se_gestiona_en_personal(owner_with_account):
+    services.set_roles(owner_with_account.user, [RoleName.OWNER, RoleName.VETERINARIAN])
+    response = staff_client(RoleName.RECEPTIONIST).post(
+        f"/api/accounts/owners/{owner_with_account.pk}/deactivate/"
+    )
+    assert response.status_code == 400
+    assert "Personal y roles" in response.json()["detail"]
