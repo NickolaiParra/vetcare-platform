@@ -218,5 +218,6 @@ Conventions:
 
 1. Create the component in `src/features/<module>/`.
 2. Add an entry to `STAFF_ROUTES` (or `OWNER_ROUTES`) in `src/app/routes.tsx` with its path, label, icon and allowed roles.
+3. For a detail screen that must not appear in the menu (one owner, one consultation), add `parent` with the path of its menu entry, for example `{ path: '/clientes/:ownerId', parent: '/clientes', ... }`. While it is open, that menu entry is shown as active.
 
 The side menu and the role check are generated from that list. Hiding a screen in the menu is only a convenience: the API must still protect the endpoint with the RBAC permissions described above.

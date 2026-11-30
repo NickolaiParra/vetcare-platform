@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { matchPath } from 'react-router'
 import type { IconName } from '../components/Icon'
 import { ROLES, STAFF_ROLES, type Role } from '../auth/roles'
 import { InventoryPage } from '../features/inventory/InventoryPage'
@@ -16,6 +17,19 @@ export interface AppRoute {
   /** Roles que pueden entrar. Basta con tener uno (misma regla que el backend). */
   roles: Role[]
   element: ReactNode
+  /**
+   * Pantalla de detalle (p. ej. un propietario): no sale en el menú y marca como activa
+   * la entrada del menú con esta ruta.
+   */
+  parent?: string
+}
+
+/** Entradas del menú: las rutas que no son pantallas de detalle. */
+export const menuRoutes = (routes: AppRoute[]) => routes.filter((route) => !route.parent)
+
+/** Ruta del menú que debe verse activa en `pathname`, si es una pantalla de detalle. */
+export function activeParent(routes: AppRoute[], pathname: string): string | undefined {
+  return routes.find((route) => route.parent && matchPath(route.path, pathname))?.parent
 }
 
 const { ADMINISTRATOR, VETERINARIAN, RECEPTIONIST, ASSISTANT, OWNER } = ROLES
@@ -24,7 +38,8 @@ const { ADMINISTRATOR, VETERINARIAN, RECEPTIONIST, ASSISTANT, OWNER } = ROLES
  * Pantallas del personal (menú lateral). Para agregar una pantalla:
  * 1. Crea el componente en src/features/<modulo>/ o src/pages/.
  * 2. Agrega aquí su ruta con los roles que pueden verla.
- * El menú y la protección por rol se generan solos a partir de esta lista.
+ * El menú y la protección por rol se generan solos a partir de esta lista. Las pantallas de
+ * detalle llevan `parent` y no salen en el menú.
  */
 export const STAFF_ROUTES: AppRoute[] = [
   { path: '/inicio', label: 'Inicio', icon: 'home', roles: STAFF_ROLES, element: <HomePage /> },

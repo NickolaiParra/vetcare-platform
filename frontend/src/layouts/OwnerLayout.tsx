@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router'
-import { OWNER_ROUTES } from '../app/routes'
+import { menuRoutes, OWNER_ROUTES } from '../app/routes'
 import { useMe } from '../auth/hooks'
 import { hasAnyRole } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
@@ -10,7 +10,7 @@ import { Brand, UniversityBadge, UserBox } from './shared'
 export function OwnerLayout() {
   useMe()
   const user = useCurrentUser()
-  const items = OWNER_ROUTES.filter((route) => user && hasAnyRole(user.roles, route.roles))
+  const items = menuRoutes(OWNER_ROUTES).filter((route) => user && hasAnyRole(user.roles, route.roles))
 
   return (
     <div className="owner-shell">

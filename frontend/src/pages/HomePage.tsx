@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { getHealth } from '../api/client'
-import { STAFF_ROUTES } from '../app/routes'
+import { menuRoutes, STAFF_ROUTES } from '../app/routes'
 import { hasAnyRole, ROLE_LABELS } from '../auth/roles'
 import { useCurrentUser } from '../auth/store'
 import { Badge, Card } from '../components/Feedback'
@@ -14,7 +14,7 @@ export function HomePage() {
   const health = useQuery({ queryKey: ['health'], queryFn: getHealth, retry: false })
   if (!user) return null
 
-  const shortcuts = STAFF_ROUTES.filter(
+  const shortcuts = menuRoutes(STAFF_ROUTES).filter(
     (route) => route.path !== '/inicio' && hasAnyRole(user.roles, route.roles),
   )
 
