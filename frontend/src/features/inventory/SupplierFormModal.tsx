@@ -32,6 +32,7 @@ export function SupplierFormModal({ supplier, onClose }: Props) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.suppliers }),
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.batches }),
+        queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.dashboard }),
       ])
       onClose()
     },

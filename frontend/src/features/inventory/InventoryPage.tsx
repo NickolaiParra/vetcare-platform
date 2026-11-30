@@ -6,6 +6,8 @@ import {
   updateInventoryItem,
   updateSupplier,
   type InventoryBatch,
+  type InventoryAlert,
+  type ExpiringBatchAlert,
   type InventoryItem,
   type InventoryItemType,
   type Supplier,
@@ -21,6 +23,7 @@ import { InventoryItemFormModal } from './InventoryItemFormModal'
 import {
   inventoryQueryKeys,
   useInventoryBatches,
+  useInventoryDashboard,
   useInventoryItems,
   useInventorySuppliers,
 } from './hooks'
@@ -41,11 +44,21 @@ function formatDate(date: string): string {
   return `${day}/${month}/${year}`
 }
 
+function expirationLabel(batch: ExpiringBatchAlert): string {
+  const date = formatDate(batch.expiration_date)
+  if (batch.days_until_expiration < 0) {
+    return `Vencido hace ${Math.abs(batch.days_until_expiration)} días · ${date}`
+  }
+  if (batch.days_until_expiration === 0) return `Vence hoy · ${date}`
+  return `Vence en ${batch.days_until_expiration} días · ${date}`
+}
+
 export function InventoryPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const user = useCurrentUser()
   const canManage = Boolean(user?.roles.includes(ROLES.ADMINISTRATOR))
+  const dashboard = useInventoryDashboard(canManage)
   const batches = useInventoryBatches()
   const items = useInventoryItems(canManage)
   const suppliers = useInventorySuppliers(canManage)
@@ -63,6 +76,7 @@ export function InventoryPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.suppliers }),
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.batches }),
+        queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.dashboard }),
       ])
     },
   })
@@ -73,6 +87,7 @@ export function InventoryPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.items }),
         queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.batches }),
+        queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.dashboard }),
       ])
     },
   })
@@ -225,7 +240,68 @@ export function InventoryPage() {
     },
   ]
 
-  const inventoryError = batches.error ?? suppliers.error ?? items.error
+  const alertColumns: Column<InventoryAlert>[] = [
+    {
+      key: 'alert_type',
+      header: 'Alerta',
+      render: (alert) => (
+        <Badge tone={alert.alert_type === 'LOW_STOCK' ? 'warning' : 'error'}>
+          {alert.alert_type === 'LOW_STOCK' ? 'Stock bajo' : 'Vencimiento próximo'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'item_name',
+      header: 'Ítem',
+      render: (alert) => (
+        <div className="cell-stack">
+          <span>{alert.item_name}</span>
+          <span className="muted">{itemTypeLabel(alert.item_type)}</span>
+        </div>
+      ),
+    },
+    {
+      key: 'available_quantity',
+      header: 'Existencias / umbral',
+      align: 'right',
+      render: (alert) =>
+        `${alert.available_quantity.toLocaleString('es-CO')} / ${alert.minimum_threshold.toLocaleString('es-CO')}`,
+    },
+    {
+      key: 'expiration_batch',
+      header: 'Lote y vencimiento',
+      render: (alert) =>
+        alert.expiration_batch ? (
+          <div className="cell-stack">
+            <span>{alert.expiration_batch.lot_number}</span>
+            <span className="muted">{expirationLabel(alert.expiration_batch)}</span>
+          </div>
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'supplier',
+      header: 'Proveedor',
+      render: (alert) => (
+        <div className="cell-stack">
+          <span>{alert.supplier.name}</span>
+          {alert.supplier.contact_name && (
+            <span className="muted">{alert.supplier.contact_name}</span>
+          )}
+          {alert.supplier.email && <a href={`mailto:${alert.supplier.email}`}>{alert.supplier.email}</a>}
+          {alert.supplier.phone && <a href={`tel:${alert.supplier.phone}`}>{alert.supplier.phone}</a>}
+        </div>
+      ),
+    },
+    {
+      key: 'generated_at',
+      header: 'Generada',
+      render: (alert) => new Date(alert.generated_at).toLocaleString('es-CO'),
+    },
+  ]
+
+  const inventoryError = dashboard.error ?? batches.error ?? suppliers.error ?? items.error
   const actionError = toggleSupplier.error ?? toggleItem.error
   const activeSuppliers = suppliers.data?.filter((supplier) => supplier.is_active) ?? []
 
@@ -242,6 +318,31 @@ export function InventoryPage() {
       />
       {inventoryError && <Alert tone="error">{apiErrorMessage(inventoryError)}</Alert>}
       {actionError && <Alert tone="error">{apiErrorMessage(actionError)}</Alert>}
+
+      {canManage && (
+        <Card title="Alertas de farmacia">
+          <div className="page-actions">
+            <Badge tone={dashboard.data?.low_stock_count ? 'warning' : 'success'}>
+              Stock bajo: {dashboard.data?.low_stock_count ?? 0}
+            </Badge>
+            <Badge tone={dashboard.data?.expiration_count ? 'error' : 'success'}>
+              Vencimiento próximo: {dashboard.data?.expiration_count ?? 0}
+            </Badge>
+          </div>
+          <p className="muted">
+            Las alertas por vencimiento se actualizan manualmente con el comando{' '}
+            <code>generate_expiration_alerts</code>.
+          </p>
+          <DataTable
+            columns={alertColumns}
+            rows={dashboard.data?.alerts}
+            rowKey={(alert) => alert.id}
+            loading={dashboard.isPending}
+            emptyMessage="No hay alertas abiertas."
+            caption="Alertas de stock y vencimiento"
+          />
+        </Card>
+      )}
 
       <Card title="Existencias por lote y vencimiento">
         <div className="form-row">
