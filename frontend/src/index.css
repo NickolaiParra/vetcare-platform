@@ -751,11 +751,6 @@ a {
   background: var(--primary-soft);
   color: var(--primary);
 }
-.status-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
 
 .error-screen {
   min-height: 100vh;

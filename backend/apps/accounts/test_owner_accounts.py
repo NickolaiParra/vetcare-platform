@@ -230,3 +230,14 @@ def test_activacion_exige_aceptar_la_politica(api, registered_owner):
     assert response.status_code == 201
     registered_owner.refresh_from_db()
     assert registered_owner.user.terms_accepted_at is not None
+
+
+def test_autorregistro_no_duplica_el_correo_de_otra_ficha(api, registered_owner):
+    response = api.post(
+        REGISTER,
+        registration(national_id="99999999", email="carlos@correo.co"),
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "invitación" in response.json()["detail"]
+    assert Owner.objects.filter(email__iexact="carlos@correo.co").count() == 1

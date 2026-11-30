@@ -23,6 +23,21 @@ def _check_contact_channel(channel: str, *, email: str, phone: str) -> None:
         raise BusinessRuleError("Para avisar por SMS o WhatsApp hace falta el teléfono.")
 
 
+def _check_email_available(email: str) -> None:
+    """Un correo identifica a una sola persona: no puede repetirse entre propietarios ni cuentas.
+
+    Si se repitiera, la invitación al portal no sabría a qué ficha pertenece la cuenta.
+    """
+    other = Owner.objects.filter(email__iexact=email).first()
+    if other is not None:
+        raise BusinessRuleError(
+            f"Ya hay un propietario con ese correo (cédula {other.national_id}). "
+            "Búscalo en lugar de registrarlo de nuevo."
+        )
+    if User.objects.filter(email__iexact=email).exists():
+        raise BusinessRuleError("Ese correo ya pertenece a una cuenta de VetCare. Usa otro correo.")
+
+
 @transaction.atomic
 def register_owner(
     *,
@@ -44,6 +59,8 @@ def register_owner(
     phone = phone.strip()
     if Owner.objects.filter(national_id=national_id).exists():
         raise BusinessRuleError("Ya hay un propietario registrado con esa cédula.")
+    if email:
+        _check_email_available(email)
     _check_contact_channel(preferred_contact_channel, email=email, phone=phone)
 
     owner = Owner.objects.create(
