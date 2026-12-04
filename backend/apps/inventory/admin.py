@@ -7,6 +7,7 @@ from .models import (
     StockAlert,
     StockConsumption,
     Supplier,
+    Vaccine,
 )
 
 
@@ -59,3 +60,12 @@ class StockAlertAdmin(admin.ModelAdmin):
     list_filter = ["alert_type", "resolved_at"]
     search_fields = ["item__name"]
     raw_id_fields = ["item"]
+
+
+@admin.register(Vaccine)
+class VaccineAdmin(admin.ModelAdmin):
+    """Intervalo de revacunación y enfermedad de cada vacuna del inventario (T39)."""
+
+    list_display = ["item", "target_disease", "revaccination_interval_days"]
+    search_fields = ["item__name", "target_disease"]
+    autocomplete_fields = ["item"]
