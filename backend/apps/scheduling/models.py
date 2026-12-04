@@ -1,16 +1,18 @@
 """Consultorios, horarios y ausencias de veterinarios, y citas (modelo relacional del Workshop 2).
 
 Una cita solicitada en línea por el propietario queda pendiente hasta que la recepción la
-confirma (BR_16). Consultorio y veterinario no se pueden doble-reservar en la misma franja
-(BR_17), y las franjas ofrecidas están dentro del horario del veterinario y fuera de sus
-ausencias (BR_18).
+confirma (BR_16). Consultorio y veterinario no se pueden doble-reservar en la misma franja:
+la base de datos lo impide con restricciones de exclusión (BR_17). Las franjas ofrecidas están
+dentro del horario del veterinario y fuera de sus ausencias (BR_18).
 """
 
 import uuid
 
 from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Func, Q
 from django.utils import timezone
 
 from apps.clients.models import Owner, Pet
@@ -84,6 +86,11 @@ class VeterinarianSchedule(models.Model):
                 condition=Q(end_time__gt=F("start_time")),
                 name="schedule_end_after_start",
             ),
+            # 0 = lunes ... 6 = domingo.
+            models.CheckConstraint(
+                condition=Q(day_of_week__gte=0) & Q(day_of_week__lte=6),
+                name="schedule_day_of_week_in_range",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -126,6 +133,13 @@ class VeterinarianTimeOff(models.Model):
             f"{self.veterinarian.get_full_name()} · "
             f"{self.start_at:%Y-%m-%d %H:%M} → {self.end_at:%Y-%m-%d %H:%M}"
         )
+
+
+class TsTzRange(Func):
+    """``tstzrange(inicio, fin)`` de PostgreSQL: intervalo ``[inicio, fin)``."""
+
+    function = "tstzrange"
+    output_field = DateTimeRangeField()
 
 
 class Appointment(models.Model):
@@ -174,6 +188,25 @@ class Appointment(models.Model):
             models.CheckConstraint(
                 condition=Q(scheduled_end__gt=F("scheduled_start")),
                 name="appointment_end_after_start",
+            ),
+            # BR_17: un veterinario y un consultorio no pueden tener dos citas superpuestas.
+            # La cita cancelada libera la franja y los campos nulos no chocan (en una
+            # restricción de exclusión de PostgreSQL, NULL nunca es igual a otro valor).
+            ExclusionConstraint(
+                name="no_overlapping_appointments_per_veterinarian",
+                expressions=[
+                    (F("veterinarian_id"), "="),
+                    (TsTzRange(F("scheduled_start"), F("scheduled_end")), "&&"),
+                ],
+                condition=~Q(status=AppointmentStatus.CANCELLED),
+            ),
+            ExclusionConstraint(
+                name="no_overlapping_appointments_per_room",
+                expressions=[
+                    (F("room_id"), "="),
+                    (TsTzRange(F("scheduled_start"), F("scheduled_end")), "&&"),
+                ],
+                condition=~Q(status=AppointmentStatus.CANCELLED),
             ),
         ]
 
