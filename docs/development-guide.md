@@ -194,6 +194,28 @@ The Administrator dashboard uses `GET /api/inventory/dashboard/` (FR_57, FR_60, 
 - Expiration alerts are created for medicine and vaccine batches with remaining stock whose expiration date is within the next **30 calendar days**. Already-expired batches with remaining stock are included. The dashboard does not schedule this work automatically; run `python manage.py generate_expiration_alerts` manually to create new alerts and resolve stale ones.
 - Open alerts are unique per item and alert type. Resolved alerts remain in the database as history and are not included in dashboard counts.
 
+## Veterinarian schedules and time off
+
+The Administrator defines the weekly working hours and the time off of each veterinarian (FR_37, US_ADMIN_03). The veterinarian list comes from `GET /api/accounts/staff/?role=VETERINARIAN`.
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `GET /api/scheduling/schedules/` | Administrator | | Paginated list. Filter: `?veterinarian=<id>` |
+| `POST /api/scheduling/schedules/` | Administrator | `{"veterinarian", "day_of_week", "start_time", "end_time"}` | `day_of_week` is 0 (Monday) to 6 (Sunday); `end_time` must be after `start_time` |
+| `GET /api/scheduling/schedules/<id>/` | Administrator | | |
+| `PATCH /api/scheduling/schedules/<id>/` | Administrator | Any of the fields above | |
+| `DELETE /api/scheduling/schedules/<id>/` | Administrator | | `204` |
+| `GET /api/scheduling/time-off/` | Administrator | | Paginated list. Filter: `?veterinarian=<id>` |
+| `POST /api/scheduling/time-off/` | Administrator | `{"veterinarian", "start_at", "end_at", "reason"}` | `end_at` must be after `start_at`; `reason` is optional |
+| `GET /api/scheduling/time-off/<id>/` | Administrator | | |
+| `PATCH /api/scheduling/time-off/<id>/` | Administrator | Any of the fields above | |
+| `DELETE /api/scheduling/time-off/<id>/` | Administrator | | `204` |
+
+Rules:
+
+- `veterinarian` must be an account with the Veterinarian role; otherwise `400` with `code: "business_rule"`.
+- Only time slots within a veterinarian's working hours and outside their time off are offered for appointments (BR_18); that calculation comes with T24.
+
 ## Frontend
 
 ```
