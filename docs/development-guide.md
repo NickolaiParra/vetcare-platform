@@ -158,7 +158,7 @@ The veterinarian records each consultation in a form whose extra fields depend o
 | `POST /api/clinical/consultations/` | Veterinarian | `{"pet", "reason_for_visit", "consultation_date", "weight", "temperature", "heart_rate", "respiratory_rate", "diagnosis", "treatment", "evolution_notes", "surgical_history", "species_details"}` | Only `pet` and `reason_for_visit` are required. Creates version 1, signed by the veterinarian who sends it |
 | `POST /api/clinical/consultations/<id>/correct/` | Veterinarian | Any of the fields above except `pet` | Creates the next version. Fields not sent are copied from the corrected version |
 | `GET /api/clinical/consultations/<id>/` | Veterinarian, Assistant | | One version with all its data and the list of `versions` of that consultation |
-| `GET /api/clinical/pets/<id>/history/` | Veterinarian, Assistant | | Patient data, allergies and previous consultations, newest first, each one in its latest version |
+| `GET /api/clinical/pets/<id>/history/` | Veterinarian, Assistant | | Patient data, allergies, previous consultations (newest first, each one in its latest version) and `vaccinations` |
 
 Rules:
 
@@ -167,7 +167,23 @@ Rules:
 - Only the latest version can be corrected. Correcting an older one gets `400` with `code: "business_rule"`. Each version is signed by the veterinarian who wrote it (`veterinarian`).
 - There are no endpoints to edit or delete consultations, and the database protects corrected versions from deletion. In the Django admin consultations are read-only.
 - Receptionists, administrators and owners cannot see clinical data. The owner's simplified summary (FR_22) is a separate endpoint.
-- Vaccinations (FR_24) come with T39 and prescriptions with T40.
+- Prescriptions come with T40.
+
+### Vaccinations
+
+The veterinarian or the assistant records each vaccine applied to a pet with its lot and date; the system calculates the next dose and takes one dose from that lot (US_VET_03, FR_26, FR_27, BR_14).
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `GET /api/clinical/vaccines/` | Veterinarian, Assistant | | Active vaccines with the lots that can be applied today (with doses and not expired). Not paginated |
+| `POST /api/clinical/pets/<id>/vaccinations/` | Veterinarian, Assistant | `{"batch", "administered_date", "notes"}` | `batch` is the lot id; it says which vaccine was applied. `administered_date` defaults to today |
+
+Rules:
+
+- A vaccine is an inventory item of type `VACCINE` with a row in `vaccine` (migration `inventory/0004_vaccine.py`), which holds `revaccination_interval_days` and `target_disease`. Set them in the Django admin (*Farmacia e inventario → Vacunas*). Without that row the vaccine does not appear in the list and cannot be recorded.
+- `next_due_date` is `administered_date` plus the interval; it is `null` for single-dose vaccines (empty interval).
+- The vaccination and the dose taken from the lot are saved together: an expired lot, a lot without doses or a future date gets `400` and nothing is saved. The dose is taken with `InventoryService.deduct_from_batch`, which uses the lot the user chose (unlike `deduct`, which picks lots by expiration) and updates the low-stock alert like `deduct` does.
+- Reminders for the next dose (FR_53) are not part of T39.
 
 ### Audit log
 
