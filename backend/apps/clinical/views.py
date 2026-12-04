@@ -19,11 +19,14 @@ from apps.clients.models import Pet
 from . import services, species_fields
 from .models import AuditAction
 from .serializers import (
+    AvailableVaccineSerializer,
     ConsultationDetailSerializer,
     ConsultationFormSerializer,
     ConsultationWriteSerializer,
     CorrectionSerializer,
     PatientHistorySerializer,
+    VaccinationSerializer,
+    VaccinationWriteSerializer,
 )
 
 # El veterinario escribe la historia; el asistente también la consulta (FR_21).
@@ -127,7 +130,7 @@ class ConsultationViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
 def patient_history(request, pet_id):
     """Alergias y consultas anteriores del paciente (FR_21, FR_24).
 
-    Cada consulta aparece en su última versión. Las vacunas se agregan con T39. Cada
+    Cada consulta aparece en su última versión, y las vacunas con su próxima dosis. Cada
     consulta mostrada queda en la bitácora como vista (NFR_20, BR_12).
     """
     pet = Pet.objects.select_related("species", "owner").filter(pk=pet_id).first()
@@ -135,5 +138,50 @@ def patient_history(request, pet_id):
         return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
     consultations = list(services.patient_history(pet))
     services.log_access(request.user, consultations, AuditAction.VIEW)
-    history = {"patient": pet, "consultations": consultations}
+    history = {
+        "patient": pet,
+        "consultations": consultations,
+        "vaccinations": services.vaccinations_of(pet),
+    }
     return Response(PatientHistorySerializer(history).data)
+
+
+# --- Vacunas (FR_26, FR_27, BR_14, US_VET_03) -------------------------------------------
+
+# El veterinario y el asistente registran las vacunas aplicadas (FR_26).
+VACCINATION_ROLES = (RoleName.VETERINARIAN, RoleName.ASSISTANT)
+
+
+@extend_schema(
+    summary="Vacunas con lotes disponibles",
+    responses={200: AvailableVaccineSerializer(many=True)},
+)
+@api_view(["GET"])
+@permission_classes([HasRole(*VACCINATION_ROLES)])
+def available_vaccines(request):
+    """Vacunas activas y sus lotes con dosis y sin vencer, para escoger al registrar."""
+    return Response(AvailableVaccineSerializer(services.available_vaccines(), many=True).data)
+
+
+@extend_schema(
+    summary="Registrar una vacuna aplicada",
+    request=VaccinationWriteSerializer,
+    responses={201: VaccinationSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+)
+@api_view(["POST"])
+@permission_classes([HasRole(*VACCINATION_ROLES)])
+def register_vaccination(request, pet_id):
+    """Guarda la vacuna con su lote y fecha, calcula la próxima dosis y descuenta la dosis."""
+    pet = Pet.objects.filter(pk=pet_id).first()
+    if pet is None:
+        return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
+    data = VaccinationWriteSerializer(data=request.data)
+    data.is_valid(raise_exception=True)
+    try:
+        vaccination = services.register_vaccination(
+            pet=pet, administered_by=request.user, **data.validated_data
+        )
+    except BusinessRuleError as exc:
+        return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
+    vaccination = services.vaccinations_of(pet).get(pk=vaccination.pk)
+    return Response(VaccinationSerializer(vaccination).data, status=status.HTTP_201_CREATED)

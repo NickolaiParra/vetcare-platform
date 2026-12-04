@@ -8,9 +8,10 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.clients.models import Pet
+from apps.inventory.models import InventoryBatch, Vaccine
 
 from . import services, species_fields
-from .models import ConsultationRecord
+from .models import ConsultationRecord, Vaccination
 
 # --- Entrada ---------------------------------------------------------------------------
 
@@ -244,8 +245,71 @@ class PatientSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+# --- Vacunas --------------------------------------------------------------------------
+
+
+class VaccineBatchSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = InventoryBatch
+        fields = ["id", "lot_number", "expiration_date", "quantity_remaining"]
+        read_only_fields = fields
+
+
+class AvailableVaccineSerializer(serializers.ModelSerializer):
+    """Salida: vacuna con los lotes que se pueden aplicar hoy (con dosis y sin vencer)."""
+
+    id = serializers.UUIDField(source="item_id")
+    name = serializers.CharField(source="item.name")
+    batches = VaccineBatchSerializer(source="item.usable_batches", many=True)
+
+    class Meta:
+        model = Vaccine
+        fields = ["id", "name", "target_disease", "revaccination_interval_days", "batches"]
+        read_only_fields = fields
+
+
+class VaccinationWriteSerializer(serializers.Serializer):
+    """Entrada para registrar una vacuna aplicada: el lote dice qué vacuna fue (FR_26)."""
+
+    batch = serializers.PrimaryKeyRelatedField(
+        queryset=InventoryBatch.objects.select_related("item"),
+        error_messages={"does_not_exist": "El lote no existe."},
+    )
+    administered_date = serializers.DateField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_administered_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError("La fecha de aplicación no puede ser futura.")
+        return value
+
+
+class VaccinationSerializer(serializers.ModelSerializer):
+    """Salida: vacuna aplicada con su lote y la próxima dosis (FR_27)."""
+
+    vaccine = serializers.CharField(source="vaccine.item.name")
+    target_disease = serializers.CharField(source="vaccine.target_disease")
+    lot_number = serializers.CharField(source="batch.lot_number")
+    administered_by = VeterinarianSerializer(read_only=True)
+
+    class Meta:
+        model = Vaccination
+        fields = [
+            "id",
+            "vaccine",
+            "target_disease",
+            "lot_number",
+            "administered_by",
+            "administered_date",
+            "next_due_date",
+            "notes",
+        ]
+        read_only_fields = fields
+
+
 class PatientHistorySerializer(serializers.Serializer):
-    """Datos del paciente, alergias y consultas anteriores (FR_24)."""
+    """Datos del paciente, alergias, consultas anteriores y vacunas (FR_24)."""
 
     patient = PatientSerializer()
     consultations = ConsultationSerializer(many=True)
+    vaccinations = VaccinationSerializer(many=True)
