@@ -1,13 +1,18 @@
 """Lógica de negocio del módulo Historia clínica. Las vistas llaman a estas funciones."""
 
+from datetime import date, timedelta
+
 from django.db import IntegrityError, transaction
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet
+from apps.inventory.models import ConsumptionOrigin, InventoryBatch, Vaccine
+from apps.inventory.services import InventoryBusinessRuleError, InventoryService
 
-from .models import AuditAction, AuditLog, ConsultationRecord
+from .models import AuditAction, AuditLog, ConsultationRecord, Vaccination
 
 # Campos clínicos que se escriben en una consulta y se copian al corregirla.
 CLINICAL_FIELDS = (
@@ -140,3 +145,78 @@ def patient_history(pet: Pet) -> QuerySet[ConsultationRecord]:
     Las versiones corregidas se ven desde el detalle de cada consulta.
     """
     return consultation_queryset().filter(pet=pet, next_version__isnull=True)
+
+
+# --- Vacunas (FR_26, FR_27, BR_14, US_VET_03) -------------------------------------------
+
+
+def available_vaccines(today: date | None = None) -> QuerySet[Vaccine]:
+    """Vacunas activas con los lotes que se pueden aplicar: con dosis y sin vencer."""
+    today = today or timezone.localdate()
+    usable = InventoryBatch.objects.filter(
+        quantity_remaining__gt=0, expiration_date__gte=today
+    ).order_by("expiration_date", "lot_number")
+    return (
+        Vaccine.objects.filter(item__is_active=True)
+        .select_related("item")
+        .prefetch_related(Prefetch("item__batches", queryset=usable, to_attr="usable_batches"))
+    )
+
+
+def next_due_date(vaccine: Vaccine, administered_date: date) -> date | None:
+    """Fecha de la próxima dosis: la aplicación más el intervalo de la vacuna (FR_27)."""
+    if vaccine.revaccination_interval_days is None:
+        return None
+    return administered_date + timedelta(days=vaccine.revaccination_interval_days)
+
+
+@transaction.atomic
+def register_vaccination(
+    *,
+    pet: Pet,
+    batch: InventoryBatch,
+    administered_by: User,
+    administered_date: date | None = None,
+    notes: str = "",
+) -> Vaccination:
+    """Registra la vacuna aplicada, calcula la próxima dosis y descuenta una dosis del lote.
+
+    Todo se guarda junto: si el lote está vencido o sin dosis, no queda registrada (BR_14).
+    """
+    administered_date = administered_date or timezone.localdate()
+    if administered_date > timezone.localdate():
+        raise BusinessRuleError("La fecha de aplicación no puede ser futura.")
+    vaccine = Vaccine.objects.select_related("item").filter(item_id=batch.item_id).first()
+    if vaccine is None:
+        raise BusinessRuleError(
+            "Ese lote no es de una vacuna configurada. Revisa sus datos en inventario."
+        )
+
+    vaccination = Vaccination.objects.create(
+        pet=pet,
+        vaccine=vaccine,
+        batch=batch,
+        administered_by=administered_by,
+        administered_date=administered_date,
+        next_due_date=next_due_date(vaccine, administered_date),
+        notes=notes.strip(),
+    )
+    try:
+        InventoryService.deduct_from_batch(
+            batch,
+            1,
+            ConsumptionOrigin.VACCINATION,
+            administered_by,
+            reference=f"Vacunación {vaccination.id}",
+            used_on=administered_date,
+        )
+    except InventoryBusinessRuleError as exc:
+        raise BusinessRuleError(str(exc)) from exc
+    return vaccination
+
+
+def vaccinations_of(pet: Pet) -> QuerySet[Vaccination]:
+    """Historial de vacunas del paciente, la más reciente primero (FR_24)."""
+    return Vaccination.objects.filter(pet=pet).select_related(
+        "vaccine__item", "batch", "administered_by"
+    )
