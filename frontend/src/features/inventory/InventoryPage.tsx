@@ -145,7 +145,18 @@ export function InventoryPage() {
     {
       key: 'item_type',
       header: 'Tipo',
-      render: (item) => itemTypeLabel(item.item_type),
+      render: (item) =>
+        item.item_type === 'VACCINE' ? (
+          <div className="cell-stack">
+            <span>{itemTypeLabel(item.item_type)}</span>
+            <span className="muted">
+              {item.revaccination_interval_days ? `Cada ${item.revaccination_interval_days} días` : 'Dosis única'}
+              {item.target_disease && ` · ${item.target_disease}`}
+            </span>
+          </div>
+        ) : (
+          itemTypeLabel(item.item_type)
+        ),
     },
     {
       key: 'supplier',
