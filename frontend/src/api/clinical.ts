@@ -123,6 +123,33 @@ export interface Vaccination {
   notes: string
 }
 
+/** Vacuna con los lotes que se pueden aplicar hoy: con dosis y sin vencer. */
+export interface AvailableVaccine {
+  id: string
+  name: string
+  target_disease: string
+  /** null si es de dosis única. */
+  revaccination_interval_days: number | null
+  batches: { id: string; lot_number: string; expiration_date: string; quantity_remaining: number }[]
+}
+
+export interface VaccinationInput {
+  batch: string
+  administered_date?: string
+  notes?: string
+}
+
+export async function listAvailableVaccines(): Promise<AvailableVaccine[]> {
+  const { data } = await api.get<AvailableVaccine[]>('/clinical/vaccines/')
+  return data
+}
+
+/** Registra la vacuna aplicada; la API calcula la próxima dosis y descuenta la dosis del lote. */
+export async function registerVaccination(petId: string, input: VaccinationInput): Promise<Vaccination> {
+  const { data } = await api.post<Vaccination>(`/clinical/pets/${petId}/vaccinations/`, input)
+  return data
+}
+
 export async function getConsultationForm(petId: string): Promise<ConsultationForm> {
   const { data } = await api.get<ConsultationForm>('/clinical/consultation-form/', { params: { pet: petId } })
   return data
