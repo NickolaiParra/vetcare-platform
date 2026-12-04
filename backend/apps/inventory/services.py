@@ -302,3 +302,49 @@ class InventoryService:
 
         sync_low_stock_alert(item, available - quantity)
         return consumptions
+
+    @staticmethod
+    @transaction.atomic
+    def deduct_from_batch(
+        batch: InventoryBatch,
+        quantity: int,
+        origin: str,
+        consumed_by: User,
+        reference: str = "",
+        used_on: date | None = None,
+    ) -> StockConsumption:
+        """Descuenta de un lote concreto, p. ej. el de la vacuna que se aplicó (US_VET_03).
+
+        A diferencia de ``deduct``, que escoge los lotes por vencimiento, aquí el lote lo
+        indica quien registra el consumo. Rechaza un lote vencido en ``used_on`` (por defecto,
+        hoy) o sin unidades suficientes. Actualiza la alerta de stock bajo igual que ``deduct``.
+        """
+        if quantity <= 0:
+            raise InventoryBusinessRuleError("La cantidad a descontar debe ser mayor que cero.")
+        if origin not in ConsumptionOrigin.values:
+            raise InventoryBusinessRuleError("El origen del consumo no es válido.")
+
+        batch = InventoryBatch.objects.select_for_update().select_related("item").get(pk=batch.pk)
+        used_on = used_on or timezone.localdate()
+        if batch.expiration_date < used_on:
+            raise InventoryBusinessRuleError(
+                f"El lote {batch.lot_number} venció el {batch.expiration_date:%d/%m/%Y}."
+            )
+        if batch.quantity_remaining < quantity:
+            raise InventoryBusinessRuleError(
+                f"Stock insuficiente en el lote {batch.lot_number}: "
+                f"solicitado {quantity}, disponible {batch.quantity_remaining}."
+            )
+
+        batch.quantity_remaining -= quantity
+        batch.save(update_fields=["quantity_remaining"])
+        consumption = StockConsumption.objects.create(
+            item=batch.item,
+            batch=batch,
+            quantity=quantity,
+            origin=origin,
+            consumed_by=consumed_by,
+            reference=reference,
+        )
+        sync_low_stock_alert(batch.item)
+        return consumption
