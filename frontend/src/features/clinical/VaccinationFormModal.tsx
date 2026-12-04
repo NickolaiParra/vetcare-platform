@@ -91,7 +91,8 @@ export function VaccinationFormModal({ petId, petName, onClose, onSaved }: Props
         <Alert tone="error">{apiErrorMessage(vaccines.error)}</Alert>
       ) : vaccines.data.length === 0 ? (
         <Alert tone="warning">
-          No hay vacunas con lotes disponibles. Revisa el inventario: el lote debe tener dosis y no estar vencido.
+          Aún no hay vacunas en el inventario. Pide al administrador que cree la vacuna en Farmacia e inventario
+          (tipo Vacuna) y registre su compra en Recepción de compras.
         </Alert>
       ) : (
         <>
@@ -122,7 +123,12 @@ export function VaccinationFormModal({ petId, petName, onClose, onSaved }: Props
                 value={batchId}
                 onChange={(event) => setBatchId(event.target.value)}
                 error={errors.batch}
-                disabled={!vaccine}
+                disabled={!vaccine || vaccine.batches.length === 0}
+                hint={
+                  vaccine && vaccine.batches.length === 0
+                    ? 'Sin lotes con dosis y sin vencer. Pide al administrador que registre una compra en Recepción de compras.'
+                    : undefined
+                }
               />
               <TextField
                 label="Fecha de aplicación"
