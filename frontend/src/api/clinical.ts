@@ -107,6 +107,20 @@ export interface PatientHistory {
     owner: { id: string; first_name: string; last_name: string; phone: string }
   }
   consultations: Consultation[]
+  vaccinations: Vaccination[]
+}
+
+/** Vacuna aplicada con su lote y la próxima dosis calculada (FR_26, FR_27). */
+export interface Vaccination {
+  id: string
+  vaccine: string
+  target_disease: string
+  lot_number: string
+  administered_by: Veterinarian
+  administered_date: string
+  /** null si la vacuna es de dosis única. */
+  next_due_date: string | null
+  notes: string
 }
 
 export async function getConsultationForm(petId: string): Promise<ConsultationForm> {

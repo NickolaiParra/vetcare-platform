@@ -11,6 +11,7 @@ import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
 import { PageHeader } from '../../components/PageHeader'
 import { formatDateTime, petAge } from '../clients/format'
 import { usePatientHistory } from './hooks'
+import { VaccinationsCard } from './VaccinationsCard'
 
 /** Historial del paciente: datos, alergias y consultas anteriores (FR_21, FR_24). */
 export function PatientHistoryPage() {
@@ -32,7 +33,7 @@ export function PatientHistoryPage() {
     )
   }
 
-  const { patient, consultations } = history.data
+  const { patient, consultations, vaccinations } = history.data
 
   const columns: Column<Consultation>[] = [
     {
@@ -150,6 +151,8 @@ export function PatientHistoryPage() {
           emptyMessage="Este paciente aún no tiene consultas registradas."
         />
       </Card>
+
+      <VaccinationsCard vaccinations={vaccinations} />
     </>
   )
 }

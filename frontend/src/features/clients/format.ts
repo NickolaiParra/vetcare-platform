@@ -15,6 +15,10 @@ export function petAge(dateOfBirth: string | null): string {
   return `${weeks} semana${weeks === 1 ? '' : 's'}`
 }
 
+/** Fecha sin hora ("2026-12-04") en hora local: con new Date(value) se correría un día. */
+export const formatDay = (value: string) =>
+  new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium' }).format(new Date(`${value}T00:00:00`))
+
 export const formatDate = (value: string) =>
   new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium' }).format(new Date(value))
 
