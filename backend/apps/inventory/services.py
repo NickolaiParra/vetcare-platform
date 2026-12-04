@@ -19,6 +19,7 @@ from .models import (
     StockAlertType,
     StockConsumption,
     Supplier,
+    Vaccine,
 )
 
 EXPIRATION_ALERT_WINDOW_DAYS = 30
@@ -62,21 +63,44 @@ def delete_supplier(supplier: Supplier) -> None:
 
 
 def inventory_item_queryset():
-    return InventoryItem.objects.select_related("supplier")
+    return InventoryItem.objects.select_related("supplier", "vaccine")
 
 
 @transaction.atomic
 def create_inventory_item(**data) -> InventoryItem:
-    return InventoryItem.objects.create(**data)
+    vaccine = data.pop("vaccine", None)
+    item = InventoryItem.objects.create(**data)
+    _sync_vaccine(item, vaccine)
+    return inventory_item_queryset().get(pk=item.pk)
 
 
 @transaction.atomic
 def update_inventory_item(item: InventoryItem, **data) -> InventoryItem:
+    vaccine = data.pop("vaccine", None)
     for field, value in data.items():
         setattr(item, field, value)
     if data:
         item.save(update_fields=list(data))
-    return item
+    _sync_vaccine(item, vaccine)
+    # Se relee para que la respuesta traiga la vacuna como quedó (o sin ella).
+    return inventory_item_queryset().get(pk=item.pk)
+
+
+def _sync_vaccine(item: InventoryItem, data: dict | None) -> None:
+    """Mantiene la fila ``vaccine`` de un ítem de tipo vacuna (T39, BR_14).
+
+    Toda vacuna tiene su fila, así se puede aplicar apenas tenga lotes; ``data`` trae el
+    intervalo de revacunación y la enfermedad cuando se envían. Si el ítem deja de ser
+    vacuna y nunca se aplicó, la fila se borra.
+    """
+    if item.item_type == InventoryItemType.VACCINE:
+        vaccine, _ = Vaccine.objects.get_or_create(item=item)
+        if data:
+            for field, value in data.items():
+                setattr(vaccine, field, value)
+            vaccine.save(update_fields=list(data))
+    else:
+        Vaccine.objects.filter(item=item, vaccinations__isnull=True).delete()
 
 
 @transaction.atomic
@@ -86,6 +110,8 @@ def delete_inventory_item(item: InventoryItem) -> None:
             "No se puede eliminar un ítem con lotes, consumos o alertas asociadas."
         )
     try:
+        # Los datos de la vacuna son parte del ítem: se borran con él si nunca se aplicó.
+        Vaccine.objects.filter(item=item, vaccinations__isnull=True).delete()
         item.delete()
     except ProtectedError as exc:
         raise InventoryBusinessRuleError(

@@ -4,7 +4,14 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .models import InventoryBatch, InventoryItem, PurchaseReceipt, StockAlert, Supplier
+from .models import (
+    InventoryBatch,
+    InventoryItem,
+    InventoryItemType,
+    PurchaseReceipt,
+    StockAlert,
+    Supplier,
+)
 
 
 class SupplierSerializer(serializers.ModelSerializer):
@@ -15,6 +22,23 @@ class SupplierSerializer(serializers.ModelSerializer):
 
 
 class InventoryItemSerializer(serializers.ModelSerializer):
+    # Datos de la vacuna (T39, BR_14). Solo aplican si el tipo es VACCINE; en otros tipos
+    # se devuelven en null y lo que se envíe se ignora.
+    revaccination_interval_days = serializers.IntegerField(
+        source="vaccine.revaccination_interval_days",
+        min_value=1,
+        required=False,
+        allow_null=True,
+        help_text="Días hasta la siguiente dosis. Vacío si es de dosis única.",
+    )
+    target_disease = serializers.CharField(
+        source="vaccine.target_disease",
+        max_length=100,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+
     class Meta:
         model = InventoryItem
         fields = [
@@ -25,8 +49,22 @@ class InventoryItemSerializer(serializers.ModelSerializer):
             "minimum_threshold",
             "supplier",
             "is_active",
+            "revaccination_interval_days",
+            "target_disease",
         ]
         read_only_fields = ["id"]
+
+    def validate(self, attrs):
+        item_type = attrs.get("item_type", getattr(self.instance, "item_type", None))
+        if item_type != InventoryItemType.VACCINE:
+            attrs.pop("vaccine", None)
+            vaccine = getattr(self.instance, "vaccine", None) if self.instance else None
+            if vaccine is not None and vaccine.vaccinations.exists():
+                message = "Esta vacuna ya se aplicó a pacientes: no se puede cambiar su tipo."
+                raise serializers.ValidationError({"item_type": message})
+        elif attrs.get("vaccine", {}).get("target_disease", "") is None:
+            attrs["vaccine"]["target_disease"] = ""
+        return attrs
 
 
 class PurchaseReceiptItemInputSerializer(serializers.Serializer):
