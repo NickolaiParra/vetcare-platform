@@ -214,7 +214,22 @@ The Administrator defines the weekly working hours and the time off of each vete
 Rules:
 
 - `veterinarian` must be an account with the Veterinarian role; otherwise `400` with `code: "business_rule"`.
-- Only time slots within a veterinarian's working hours and outside their time off are offered for appointments (BR_18); that calculation comes with T24.
+
+### Available slots
+
+`GET /api/scheduling/available-slots/` returns the free appointment slots of each veterinarian for one day (FR_38, T24). Pet Owners and Receptionists can use it.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /api/scheduling/available-slots/?date=YYYY-MM-DD` | Pet Owner, Receptionist | Optional filters: `?veterinarian=<id>` (only that veterinarian) and `?duration_minutes=<n>` (slot length, default 30, 1–1440). `date` is required; invalid values get `400` |
+
+Response: `{"date", "slot_duration_minutes", "slots": [{"veterinarian", "veterinarian_name", "start", "end", "rooms": [{"id", "room_number_name"}]}]}`. Each slot also lists the consultation rooms free for its whole duration.
+
+Rules (BR_18, BR_17):
+
+- A slot is offered only inside a working-hours block of the veterinarian, outside their time off, without an overlapping appointment of that veterinarian (cancelled appointments free the slot), and with at least one room in `AVAILABLE` status and no overlapping appointment. If no room is free, the slot is not offered.
+- Slots in the past are not offered, and a slot must fit entirely inside the free interval: a block from 08:00 to 08:45 offers only 08:00–08:30 with 30-minute slots.
+- The calculation lives in `services.available_slots()`; the endpoint only validates the query and serializes the result.
 
 ## Frontend
 
