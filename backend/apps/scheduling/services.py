@@ -1,10 +1,10 @@
 """Lógica de negocio del módulo Agenda y citas. Las vistas llaman a estas funciones."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import RoleName, User
@@ -157,8 +157,57 @@ def _subtract_intervals(
     return free
 
 
-def _rooms_free_at(start: datetime, end: datetime) -> list[Room]:
-    """Consultorios disponibles (no en mantenimiento ni ocupados) sin citas en [inicio, fin)."""
+def _day_bounds(day: date) -> tuple[datetime, datetime]:
+    """Inicio y fin (exclusivo) del día en la zona horaria local."""
+    start = timezone.make_aware(datetime.combine(day, time.min))
+    end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time.min))
+    return start, end
+
+
+def _free_intervals_from(day, schedules, time_off, appointments):
+    """Intervalos libres a partir de filas ya cargadas: bloques de horario del día, ausencias y
+    citas (sin las canceladas) que tocan el día."""
+    blocks = [
+        (
+            timezone.make_aware(datetime.combine(day, block.start_time)),
+            timezone.make_aware(datetime.combine(day, block.end_time)),
+        )
+        for block in schedules
+    ]
+    busy = [(period.start_at, period.end_at) for period in time_off]
+    busy += [
+        (appointment.scheduled_start, appointment.scheduled_end) for appointment in appointments
+    ]
+    return _subtract_intervals(_merge_intervals(blocks), _merge_intervals(busy))
+
+
+def _covers(intervals, start: datetime, end: datetime) -> bool:
+    """True si algún intervalo de ``intervals`` contiene por completo [start, end)."""
+    return any(free_start <= start and end <= free_end for free_start, free_end in intervals)
+
+
+def _overlaps(intervals, start: datetime, end: datetime) -> bool:
+    """True si algún intervalo de ``intervals`` se solapa con [start, end)."""
+    return any(busy_start < end and busy_end > start for busy_start, busy_end in intervals)
+
+
+def free_intervals(vet: User, day: date) -> list[tuple[datetime, datetime]]:
+    """Intervalos libres del veterinario en el día (BR_18): dentro de su horario semanal, fuera
+    de sus ausencias y sin citas superpuestas (salvo canceladas). Solo consulta las ausencias y
+    citas que tocan el día."""
+    day_start, day_end = _day_bounds(day)
+    schedules = VeterinarianSchedule.objects.filter(veterinarian=vet, day_of_week=day.weekday())
+    time_off = VeterinarianTimeOff.objects.filter(
+        veterinarian=vet, start_at__lt=day_end, end_at__gt=day_start
+    )
+    appointments = Appointment.objects.filter(
+        veterinarian=vet, scheduled_start__lt=day_end, scheduled_end__gt=day_start
+    ).exclude(status=AppointmentStatus.CANCELLED)
+    return _free_intervals_from(day, schedules, time_off, appointments)
+
+
+def free_rooms(start: datetime, end: datetime) -> list[Room]:
+    """Consultorios en estado AVAILABLE y sin citas (salvo canceladas) en [inicio, fin)."""
     busy_room_ids = set(
         Appointment.objects.filter(
             room__isnull=False,
@@ -175,55 +224,22 @@ def _rooms_free_at(start: datetime, end: datetime) -> list[Room]:
     ]
 
 
-def _free_intervals(vet: User, day: date) -> list[tuple[datetime, datetime]]:
-    """Intervalos del día en que el veterinario está dentro de su horario, fuera de sus
-    ausencias y sin citas superpuestas (salvo canceladas)."""
-    blocks = [
-        (
-            timezone.make_aware(datetime.combine(day, block.start_time)),
-            timezone.make_aware(datetime.combine(day, block.end_time)),
-        )
-        for block in VeterinarianSchedule.objects.filter(
-            veterinarian=vet, day_of_week=day.weekday()
-        )
-    ]
-    busy = [
-        (time_off.start_at, time_off.end_at)
-        for time_off in VeterinarianTimeOff.objects.filter(veterinarian=vet)
-    ]
-    busy += [
-        (appointment.scheduled_start, appointment.scheduled_end)
-        for appointment in Appointment.objects.filter(veterinarian=vet).exclude(
-            status=AppointmentStatus.CANCELLED
-        )
-    ]
-    return _subtract_intervals(_merge_intervals(blocks), _merge_intervals(busy))
-
-
-def _unassigned_requests(start: datetime, end: datetime) -> int:
-    """Solicitudes de cita aún sin asignar (sin veterinario o sin consultorio, FR_30) que se
-    solapan con [inicio, fin). Cada una reserva una unidad de capacidad de veterinario y una
-    de consultorio, porque la recepción todavía puede asignarle cualquiera (BR_16)."""
-    return (
-        Appointment.objects.filter(
-            Q(scheduled_start__lt=end),
-            Q(scheduled_end__gt=start),
-            Q(veterinarian__isnull=True) | Q(room__isnull=True),
-        )
-        .exclude(status=AppointmentStatus.CANCELLED)
-        .count()
-    )
-
-
-def _count_free_vets(
-    free_by_vet: dict[User, list[tuple[datetime, datetime]]], start: datetime, end: datetime
-) -> int:
-    """Veterinarios libres durante toda la franja [inicio, fin)."""
-    return sum(
-        1
-        for intervals in free_by_vet.values()
-        if any(free_start <= start and end <= free_end for free_start, free_end in intervals)
-    )
+def is_slot_available(vet: User, start: datetime, end: datetime) -> bool:
+    """True si el veterinario puede atender toda la franja [start, end) (BR_18): dentro de su
+    horario semanal, fuera de sus ausencias y sin citas superpuestas (salvo canceladas).
+    ``start`` y ``end`` deben ser datetimes con zona horaria. Las tareas de reserva, confirmación
+    y reprogramación (FR_30, FR_32, FR_36, FR_40, BR_19) deben usar esta función y ``free_rooms``
+    en lugar de reimplementar la regla."""
+    if end <= start:
+        return False
+    first_day = timezone.localtime(start).date()
+    last_day = timezone.localtime(end - timedelta(microseconds=1)).date()
+    intervals: list[tuple[datetime, datetime]] = []
+    day = first_day
+    while day <= last_day:
+        intervals += free_intervals(vet, day)
+        day += timedelta(days=1)
+    return _covers(intervals, start, end)
 
 
 def available_slots(
@@ -242,12 +258,70 @@ def available_slots(
     Las solicitudes pendientes sin asignar (sin veterinario o sin consultorio, FR_30) también
     reservan capacidad: la franja solo se ofrece si hay más veterinarios libres y más
     consultorios libres que solicitudes de esas que se solapan con ella.
+
+    Carga veterinarios, horarios del día, ausencias del día, citas del día y consultorios en 5
+    consultas fijas y calcula el resto en memoria (NFR_10), sobre los mismos helpers que
+    ``free_intervals`` y ``free_rooms``.
     """
     now = timezone.now()
-    free_by_vet = {vet: _free_intervals(vet, day) for vet in veterinarian_queryset()}
-    target_vets = [
-        vet for vet in free_by_vet if veterinarian is None or vet.pk == veterinarian.pk
-    ]
+    day_start, day_end = _day_bounds(day)
+
+    # 5 consultas fijas, sin importar cuántos veterinarios, citas o franjas haya.
+    vets = list(veterinarian_queryset())
+    schedules_by_vet: defaultdict[int, list] = defaultdict(list)
+    for block in VeterinarianSchedule.objects.filter(
+        veterinarian__in=vets, day_of_week=day.weekday()
+    ):
+        schedules_by_vet[block.veterinarian_id].append(block)
+    time_off_by_vet: defaultdict[int, list] = defaultdict(list)
+    for period in VeterinarianTimeOff.objects.filter(
+        veterinarian__in=vets, start_at__lt=day_end, end_at__gt=day_start
+    ):
+        time_off_by_vet[period.veterinarian_id].append(period)
+    appointments_by_vet: defaultdict[int, list] = defaultdict(list)
+    room_busy: defaultdict[int, list] = defaultdict(list)
+    unassigned: list[tuple[datetime, datetime]] = []
+    for appointment in Appointment.objects.filter(
+        scheduled_start__lt=day_end, scheduled_end__gt=day_start
+    ).exclude(status=AppointmentStatus.CANCELLED):
+        if appointment.veterinarian_id is not None:
+            appointments_by_vet[appointment.veterinarian_id].append(appointment)
+        if appointment.room_id is not None:
+            room_busy[appointment.room_id].append(
+                (appointment.scheduled_start, appointment.scheduled_end)
+            )
+        # Solicitud pendiente sin asignar (FR_30): reserva una unidad de cada capacidad.
+        if appointment.veterinarian_id is None or appointment.room_id is None:
+            unassigned.append((appointment.scheduled_start, appointment.scheduled_end))
+    available_rooms = list(Room.objects.filter(status=RoomStatus.AVAILABLE))
+    room_busy = {room_id: _merge_intervals(pairs) for room_id, pairs in room_busy.items()}
+
+    free_by_vet = {
+        vet: _free_intervals_from(
+            day,
+            schedules_by_vet[vet.pk],
+            time_off_by_vet[vet.pk],
+            appointments_by_vet[vet.pk],
+        )
+        for vet in vets
+    }
+
+    def rooms_free_at(start: datetime, end: datetime) -> list[Room]:
+        return [
+            room
+            for room in available_rooms
+            if not _overlaps(room_busy.get(room.pk, []), start, end)
+        ]
+
+    def unassigned_count(start: datetime, end: datetime) -> int:
+        return sum(1 for u_start, u_end in unassigned if u_start < end and u_end > start)
+
+    def free_vets_count(start: datetime, end: datetime) -> int:
+        return sum(
+            1 for intervals in free_by_vet.values() if _covers(intervals, start, end)
+        )
+
+    target_vets = [vet for vet in vets if veterinarian is None or vet.pk == veterinarian.pk]
     slots: list[AvailableSlot] = []
     for vet in target_vets:
         for free_start, free_end in free_by_vet[vet]:
@@ -255,12 +329,12 @@ def available_slots(
             while cursor + slot_duration <= free_end:
                 slot_start, slot_end = cursor, cursor + slot_duration
                 if slot_start >= now:
-                    unassigned = _unassigned_requests(slot_start, slot_end)
-                    free_vets = _count_free_vets(free_by_vet, slot_start, slot_end)
-                    rooms = _rooms_free_at(slot_start, slot_end)
+                    unassigned_n = unassigned_count(slot_start, slot_end)
+                    free_vets = free_vets_count(slot_start, slot_end)
+                    rooms = rooms_free_at(slot_start, slot_end)
                     # Sobran un veterinario y un consultorio para la cita nueva solo si
                     # alcanzan después de reservar uno por cada solicitud pendiente sin asignar.
-                    if free_vets > unassigned and len(rooms) > unassigned:
+                    if free_vets > unassigned_n and len(rooms) > unassigned_n:
                         slots.append(AvailableSlot(vet, slot_start, slot_end, tuple(rooms)))
                 cursor += slot_duration
     slots.sort(

@@ -493,3 +493,106 @@ def test_cita_pendiente_con_veterinario_y_consultorio_bloquea_su_franja(
     starts = slot_starts(body)
     assert at(day, 10, 0) not in starts
     assert len(starts) == 7
+
+
+# --- Primitivas reutilizables (FR_30, FR_32, FR_36, FR_40, BR_18, BR_19) ----------------------
+
+
+def test_free_intervals_del_veterinario_en_el_dia(vet, pet):
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_time_off(vet, day, (9, 0), (10, 0))
+    add_appointment(pet, day, (11, 0), (11, 30), veterinarian=vet, room=Room.objects.create(
+        room_number_name="Consultorio X"
+    ))
+
+    assert services.free_intervals(vet, day) == [
+        (at(day, 8, 0), at(day, 9, 0)),
+        (at(day, 10, 0), at(day, 11, 0)),
+        (at(day, 11, 30), at(day, 12, 0)),
+    ]
+
+
+def test_free_intervals_con_ausencia_que_cruza_medianoche(vet):
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (0, 0), (12, 0))
+    ayer = day - timedelta(days=1)
+    VeterinarianTimeOff.objects.create(
+        veterinarian=vet, start_at=at(ayer, 22, 0), end_at=at(day, 9, 0), reason="Turno"
+    )
+
+    assert services.free_intervals(vet, day) == [(at(day, 9, 0), at(day, 12, 0))]
+
+
+def test_free_rooms_en_un_intervalo(vet, room, pet):
+    from apps.scheduling import services
+
+    room2 = Room.objects.create(room_number_name="Consultorio 2")
+    day = next_weekday(0)
+    add_appointment(pet, day, (10, 0), (10, 30), veterinarian=vet, room=room)
+
+    assert [r.pk for r in services.free_rooms(at(day, 10, 0), at(day, 10, 30))] == [room2.pk]
+    assert {r.pk for r in services.free_rooms(at(day, 10, 30), at(day, 11, 0))} == {
+        room.pk,
+        room2.pk,
+    }
+
+
+def test_is_slot_available(vet, room, pet):
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_time_off(vet, day, (9, 0), (10, 0))
+    add_appointment(pet, day, (10, 30), (11, 0), veterinarian=vet, room=room)
+
+    assert services.is_slot_available(vet, at(day, 8, 0), at(day, 8, 30)) is True
+    assert services.is_slot_available(vet, at(day, 8, 30), at(day, 9, 0)) is True
+    assert services.is_slot_available(vet, at(day, 9, 0), at(day, 9, 30)) is False  # ausencia
+    assert services.is_slot_available(vet, at(day, 10, 0), at(day, 10, 30)) is True
+    assert services.is_slot_available(vet, at(day, 10, 15), at(day, 10, 45)) is False  # solapa cita
+    assert services.is_slot_available(vet, at(day, 10, 30), at(day, 11, 0)) is False  # la cita
+    assert services.is_slot_available(vet, at(day, 11, 0), at(day, 11, 30)) is True
+    assert services.is_slot_available(vet, at(day, 12, 0), at(day, 12, 30)) is False  # sin horario
+    assert services.is_slot_available(vet, at(day, 8, 0), at(day, 8, 0)) is False  # intervalo vacío
+
+
+def test_is_slot_available_otro_dia(vet):
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    otro_dia = next_weekday(1)
+
+    assert services.is_slot_available(vet, at(day, 8, 0), at(day, 8, 30)) is True
+    assert services.is_slot_available(vet, at(otro_dia, 8, 0), at(otro_dia, 8, 30)) is False
+
+
+# --- Número fijo de consultas (NFR_10) -------------------------------------------------------
+
+
+def test_el_listado_carga_los_datos_en_cinco_consultas(django_assert_num_queries, vet, room, pet):
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_time_off(vet, day, (9, 0), (10, 0))
+    add_appointment(pet, day, (10, 0), (10, 30), veterinarian=vet, room=room)
+    add_appointment(pet, day, (11, 0), (11, 30), status=AppointmentStatus.PENDING)
+
+    # Veterinarios, horarios del día, ausencias del día, citas del día y consultorios:
+    # 5 consultas fijas sin importar cuántas franjas resulten.
+    with django_assert_num_queries(5):
+        slots = services.available_slots(day=day)
+
+    # 08:00, 08:30 y 10:30 libres; 11:00 queda fuera por la solicitud pendiente sin asignar.
+    assert [s.start for s in slots] == [
+        at(day, 8, 0),
+        at(day, 8, 30),
+        at(day, 10, 30),
+        at(day, 11, 30),
+    ]
