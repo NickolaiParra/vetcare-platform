@@ -75,11 +75,14 @@ class AvailableSlotsQuerySerializer(serializers.Serializer):
 
     date = serializers.DateField()
     veterinarian = serializers.PrimaryKeyRelatedField(
-        queryset=veterinarian_queryset(), required=False, error_messages=VETERINARIAN_ERROR
+        # Solo veterinarios activos: un inactivo no puede tener franjas que ofrecer.
+        queryset=veterinarian_queryset().filter(is_active=True),
+        required=False,
+        error_messages=VETERINARIAN_ERROR,
     )
-    # Tipo de servicio de la cita (FR_30): el servidor define la duración de la franja a partir
-    # de él; el cliente no puede inventar duraciones.
-    service_type = serializers.ChoiceField(choices=ServiceType.choices, required=False)
+    # Tipo de servicio de la cita (FR_30), obligatorio: los inicios de la rejilla dependen de
+    # la duración, que el servidor deriva del tipo de servicio. El cliente no inventa duraciones.
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
 
 
 class SlotRoomSerializer(serializers.Serializer):
@@ -111,8 +114,6 @@ class AvailableSlotsSerializer(serializers.Serializer):
     """Respuesta de franjas disponibles de un día."""
 
     date = serializers.DateField()
-    service_type = serializers.ChoiceField(
-        choices=ServiceType.choices, required=False, allow_null=True
-    )
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
     slot_duration_minutes = serializers.IntegerField()
     slots = AvailableSlotSerializer(many=True)

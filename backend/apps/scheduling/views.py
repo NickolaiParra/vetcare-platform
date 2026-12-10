@@ -48,6 +48,7 @@ DATE_FILTER = OpenApiParameter(
 SERVICE_TYPE_FILTER = OpenApiParameter(
     "service_type",
     str,
+    required=True,
     enum=[choice[0] for choice in ServiceType.choices],
     description="Tipo de servicio de la cita (FR_30); el servidor deriva la duración de la franja.",
 )
@@ -162,7 +163,7 @@ def available_slots(request):
     query = AvailableSlotsQuerySerializer(data=request.query_params)
     query.is_valid(raise_exception=True)
     validated = query.validated_data
-    service_type = validated.get("service_type")
+    service_type = validated["service_type"]
     slot_duration = services.slot_duration_for(service_type)
     slots = services.available_slots(
         day=validated["date"],
