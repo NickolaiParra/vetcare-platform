@@ -68,3 +68,39 @@ class VeterinarianTimeOffSerializer(serializers.ModelSerializer):
                 {"end_at": "El fin de la ausencia debe ser posterior al inicio."}
             )
         return attrs
+
+
+class AvailableSlotsQuerySerializer(serializers.Serializer):
+    """Parámetros de consulta de las franjas disponibles (FR_38)."""
+
+    date = serializers.DateField()
+    veterinarian = serializers.PrimaryKeyRelatedField(
+        queryset=veterinarian_queryset(), required=False, error_messages=VETERINARIAN_ERROR
+    )
+    # Duración de la franja en minutos (por defecto 30).
+    duration_minutes = serializers.IntegerField(min_value=1, max_value=24 * 60, default=30)
+
+
+class SlotRoomSerializer(serializers.Serializer):
+    """Consultorio disponible durante toda la franja."""
+
+    id = serializers.IntegerField()
+    room_number_name = serializers.CharField()
+
+
+class AvailableSlotSerializer(serializers.Serializer):
+    """Franja libre ofrecida para una cita (FR_38, BR_18)."""
+
+    veterinarian = serializers.UUIDField(source="veterinarian.pk")
+    veterinarian_name = serializers.CharField(source="veterinarian.get_full_name")
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    rooms = SlotRoomSerializer(many=True)
+
+
+class AvailableSlotsSerializer(serializers.Serializer):
+    """Respuesta de franjas disponibles de un día."""
+
+    date = serializers.DateField()
+    slot_duration_minutes = serializers.IntegerField()
+    slots = AvailableSlotSerializer(many=True)

@@ -3,24 +3,51 @@
 Solo validan la entrada, llaman a services y responden.
 """
 
+from datetime import timedelta
+
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, viewsets
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
 from apps.accounts.permissions import HasRole
+from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
 from . import services
-from .serializers import VeterinarianScheduleSerializer, VeterinarianTimeOffSerializer
+from .serializers import (
+    AvailableSlotsQuerySerializer,
+    AvailableSlotsSerializer,
+    VeterinarianScheduleSerializer,
+    VeterinarianTimeOffSerializer,
+)
 
 # El administrador define los horarios y las ausencias de cada veterinario (FR_37, US_ADMIN_03).
 ADMIN_ONLY = [HasRole(RoleName.ADMINISTRATOR)]
+
+# El propietario y la recepción ven las franjas disponibles para citar (FR_38).
+SLOT_ROLES = (RoleName.OWNER, RoleName.RECEPTIONIST)
 
 VETERINARIAN_FILTER = OpenApiParameter(
     "veterinarian",
     str,
     description="Filtra por el id del veterinario.",
+)
+
+DATE_FILTER = OpenApiParameter(
+    "date",
+    OpenApiTypes.DATE,
+    required=True,
+    description="Día consultado, en formato AAAA-MM-DD.",
+)
+
+DURATION_FILTER = OpenApiParameter(
+    "duration_minutes",
+    int,
+    description="Duración de la franja en minutos (por defecto 30).",
 )
 
 
@@ -114,3 +141,33 @@ class VeterinarianTimeOffViewSet(
 
     def perform_destroy(self, instance):
         services.delete_time_off(instance)
+
+
+@extend_schema(
+    summary="Franjas disponibles para citas en un día",
+    description=(
+        "Franjas libres de cada veterinario en la fecha indicada: dentro de su horario semanal, "
+        "fuera de sus ausencias, sin citas superpuestas y con al menos un consultorio disponible "
+        "(FR_38, BR_18)."
+    ),
+    parameters=[DATE_FILTER, VETERINARIAN_FILTER, DURATION_FILTER],
+    responses={200: AvailableSlotsSerializer, 400: ErrorSerializer},
+)
+@api_view(["GET"])
+@permission_classes([HasRole(*SLOT_ROLES)])
+def available_slots(request):
+    """Franjas disponibles para citas (FR_38, BR_18). Propietario o recepción."""
+    query = AvailableSlotsQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    validated = query.validated_data
+    slots = services.available_slots(
+        day=validated["date"],
+        veterinarian=validated.get("veterinarian"),
+        slot_duration=timedelta(minutes=validated["duration_minutes"]),
+    )
+    payload = {
+        "date": validated["date"],
+        "slot_duration_minutes": validated["duration_minutes"],
+        "slots": slots,
+    }
+    return Response(AvailableSlotsSerializer(payload).data)
