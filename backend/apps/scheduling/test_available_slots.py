@@ -400,3 +400,96 @@ def test_el_servicio_devuelve_franjas_ordenadas(vet, room):
 
     de_ana = services.available_slots(day=day, veterinarian=vet)
     assert {s.veterinarian for s in de_ana} == {vet}
+
+
+# --- Solicitudes pendientes sin asignar (FR_30, BR_16) --------------------------------------
+
+
+def _otro_vet(email):
+    return accounts.create_user(
+        email=email,
+        password=PASSWORD,
+        first_name="Otto",
+        last_name="Paz",
+        roles=[RoleName.VETERINARIAN],
+    )
+
+
+def test_solicitud_pendiente_sin_asignar_agota_la_capacidad(owner_client, vet, room, pet):
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    # Solicitud en línea de un propietario: sin veterinario ni consultorio (FR_30, BR_16).
+    add_appointment(pet, day, (10, 0), (10, 30), status=AppointmentStatus.PENDING)
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    starts = slot_starts(body)
+    assert at(day, 10, 0) not in starts  # 1 veterinario libre y 1 consultorio libre no bastan
+    assert len(starts) == 7
+
+
+def test_solicitud_pendiente_cancelada_no_reserva_capacidad(owner_client, vet, room, pet):
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_appointment(
+        pet, day, (10, 0), (10, 30), status=AppointmentStatus.CANCELLED
+    )
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    assert slot_starts(body) == expected_starts(day, [((8, 0), (12, 0))])
+
+
+def test_con_dos_veterinarios_y_dos_consultorios_la_franja_sigue(owner_client, vet, room, pet):
+    otro_vet = _otro_vet("otto.paz5@vetcare.co")
+    Room.objects.create(room_number_name="Consultorio 2", location="Planta alta")
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otro_vet, day, (8, 0), (12, 0))
+    add_appointment(pet, day, (10, 0), (10, 30), status=AppointmentStatus.PENDING)
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    # 2 veterinarios libres > 1 solicitud y 2 consultorios libres > 1 solicitud: se ofrece.
+    assert len(body["slots"]) == 16
+    assert at(day, 10, 0) in slot_starts(body)
+    assert {s["veterinarian"] for s in body["slots"]} == {str(vet.id), str(otro_vet.id)}
+
+
+def test_un_solo_consultorio_libre_no_alcanza_para_la_solicitud(owner_client, vet, room, pet):
+    otro_vet = _otro_vet("otto.paz6@vetcare.co")
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otro_vet, day, (8, 0), (12, 0))
+    add_appointment(pet, day, (10, 0), (10, 30), status=AppointmentStatus.PENDING)
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    starts = slot_starts(body)
+    # Hay 2 veterinarios libres, pero solo 1 consultorio libre: la franja ya no se ofrece.
+    assert at(day, 10, 0) not in starts
+    assert len(starts) == 14
+
+
+def test_un_solo_veterinario_libre_no_alcanza_para_la_solicitud(owner_client, vet, room, pet):
+    Room.objects.create(room_number_name="Consultorio 2", location="Planta alta")
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_appointment(pet, day, (10, 0), (10, 30), status=AppointmentStatus.PENDING)
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    starts = slot_starts(body)
+    # Hay 2 consultorios libres, pero solo 1 veterinario libre: la franja ya no se ofrece.
+    assert at(day, 10, 0) not in starts
+    assert len(starts) == 7
+
+
+def test_cita_pendiente_con_veterinario_y_consultorio_bloquea_su_franja(
+    owner_client, vet, room, pet
+):
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_appointment(
+        pet, day, (10, 0), (10, 30), veterinarian=vet, room=room, status=AppointmentStatus.PENDING
+    )
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    starts = slot_starts(body)
+    assert at(day, 10, 0) not in starts
+    assert len(starts) == 7

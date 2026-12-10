@@ -228,6 +228,7 @@ Response: `{"date", "slot_duration_minutes", "slots": [{"veterinarian", "veterin
 Rules (BR_18, BR_17):
 
 - A slot is offered only inside a working-hours block of the veterinarian, outside their time off, without an overlapping appointment of that veterinarian (cancelled appointments free the slot), and with at least one room in `AVAILABLE` status and no overlapping appointment. If no room is free, the slot is not offered.
+- Pending requests without an assigned veterinarian or room (FR_30, BR_16) also reserve capacity: each overlapping one uses one unit of veterinarian capacity and one of room capacity, and the slot is offered only if there are strictly more free veterinarians and more free rooms than such requests. With one veterinarian and one room, a single pending request already removes that time from the offered slots.
 - Slots in the past are not offered, and a slot must fit entirely inside the free interval: a block from 08:00 to 08:45 offers only 08:00–08:30 with 30-minute slots.
 - The calculation lives in `services.available_slots()`; the endpoint only validates the query and serializes the result.
 
