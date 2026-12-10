@@ -13,11 +13,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
-from apps.accounts.permissions import HasRole
+from apps.accounts.permissions import HasRole, has_any_role
 from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
 from . import services
+from .models import ServiceType
 from .serializers import (
     AvailableSlotsQuerySerializer,
     AvailableSlotsSerializer,
@@ -44,10 +45,11 @@ DATE_FILTER = OpenApiParameter(
     description="Día consultado, en formato AAAA-MM-DD.",
 )
 
-DURATION_FILTER = OpenApiParameter(
-    "duration_minutes",
-    int,
-    description="Duración de la franja en minutos (por defecto 30).",
+SERVICE_TYPE_FILTER = OpenApiParameter(
+    "service_type",
+    str,
+    enum=[choice[0] for choice in ServiceType.choices],
+    description="Tipo de servicio de la cita (FR_30); el servidor deriva la duración de la franja.",
 )
 
 
@@ -150,7 +152,7 @@ class VeterinarianTimeOffViewSet(
         "fuera de sus ausencias, sin citas superpuestas y con al menos un consultorio disponible "
         "(FR_38, BR_18)."
     ),
-    parameters=[DATE_FILTER, VETERINARIAN_FILTER, DURATION_FILTER],
+    parameters=[DATE_FILTER, VETERINARIAN_FILTER, SERVICE_TYPE_FILTER],
     responses={200: AvailableSlotsSerializer, 400: ErrorSerializer},
 )
 @api_view(["GET"])
@@ -160,14 +162,19 @@ def available_slots(request):
     query = AvailableSlotsQuerySerializer(data=request.query_params)
     query.is_valid(raise_exception=True)
     validated = query.validated_data
+    service_type = validated.get("service_type")
+    slot_duration = services.slot_duration_for(service_type)
     slots = services.available_slots(
         day=validated["date"],
         veterinarian=validated.get("veterinarian"),
-        slot_duration=timedelta(minutes=validated["duration_minutes"]),
+        slot_duration=slot_duration,
     )
     payload = {
         "date": validated["date"],
-        "slot_duration_minutes": validated["duration_minutes"],
+        "service_type": service_type,
+        "slot_duration_minutes": int(slot_duration / timedelta(minutes=1)),
         "slots": slots,
     }
-    return Response(AvailableSlotsSerializer(payload).data)
+    # Solo la recepción ve los consultorios libres de cada franja (FR_36).
+    show_rooms = has_any_role(request, [RoleName.RECEPTIONIST])
+    return Response(AvailableSlotsSerializer(payload, context={"show_rooms": show_rooms}).data)

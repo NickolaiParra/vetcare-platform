@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
 
-from .models import VeterinarianSchedule, VeterinarianTimeOff
+from .models import ServiceType, VeterinarianSchedule, VeterinarianTimeOff
 
 
 def veterinarian_queryset():
@@ -77,12 +77,13 @@ class AvailableSlotsQuerySerializer(serializers.Serializer):
     veterinarian = serializers.PrimaryKeyRelatedField(
         queryset=veterinarian_queryset(), required=False, error_messages=VETERINARIAN_ERROR
     )
-    # Duración de la franja en minutos (por defecto 30).
-    duration_minutes = serializers.IntegerField(min_value=1, max_value=24 * 60, default=30)
+    # Tipo de servicio de la cita (FR_30): el servidor define la duración de la franja a partir
+    # de él; el cliente no puede inventar duraciones.
+    service_type = serializers.ChoiceField(choices=ServiceType.choices, required=False)
 
 
 class SlotRoomSerializer(serializers.Serializer):
-    """Consultorio disponible durante toda la franja."""
+    """Consultorio disponible durante toda la franja. Solo lo ve la recepción (FR_36)."""
 
     id = serializers.IntegerField()
     room_number_name = serializers.CharField()
@@ -95,12 +96,23 @@ class AvailableSlotSerializer(serializers.Serializer):
     veterinarian_name = serializers.CharField(source="veterinarian.get_full_name")
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
-    rooms = SlotRoomSerializer(many=True)
+    rooms = SlotRoomSerializer(many=True, required=False)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # El propietario solo ve que la franja está disponible; los consultorios los asigna la
+        # recepción (FR_36), así que solo la recepción recibe la lista.
+        if not self.context.get("show_rooms", False):
+            data.pop("rooms", None)
+        return data
 
 
 class AvailableSlotsSerializer(serializers.Serializer):
     """Respuesta de franjas disponibles de un día."""
 
     date = serializers.DateField()
+    service_type = serializers.ChoiceField(
+        choices=ServiceType.choices, required=False, allow_null=True
+    )
     slot_duration_minutes = serializers.IntegerField()
     slots = AvailableSlotSerializer(many=True)

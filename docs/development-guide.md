@@ -221,16 +221,18 @@ Rules:
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /api/scheduling/available-slots/?date=YYYY-MM-DD` | Pet Owner, Receptionist | Optional filters: `?veterinarian=<id>` (only that veterinarian) and `?duration_minutes=<n>` (slot length, default 30, 1–1440). `date` is required; invalid values get `400` |
+| `GET /api/scheduling/available-slots/?date=YYYY-MM-DD` | Pet Owner, Receptionist | Optional filters: `?veterinarian=<id>` (only that veterinarian) and `?service_type=<GENERAL_CONSULTATION\|VACCINATION\|FOLLOW_UP>` (FR_30). The slot length comes from the service type via `services.SERVICE_TYPE_DURATIONS` (the clinic defines it; clients cannot send arbitrary durations). `date` is required; invalid values get `400` |
 
-Response: `{"date", "slot_duration_minutes", "slots": [{"veterinarian", "veterinarian_name", "start", "end", "rooms": [{"id", "room_number_name"}]}]}`. Each slot also lists the consultation rooms free for its whole duration.
+Response: `{"date", "service_type", "slot_duration_minutes", "slots": [{"veterinarian", "veterinarian_name", "start", "end", "rooms"?}]}`. `rooms` (each `{"id", "room_number_name"}`) is only included for Receptionists — they assign rooms (FR_36); owners just see that the slot exists, which already implies a free room.
 
 Rules (BR_18, BR_17):
 
-- A slot is offered only inside a working-hours block of the veterinarian, outside their time off, without an overlapping appointment of that veterinarian (cancelled appointments free the slot), and with at least one room in `AVAILABLE` status and no overlapping appointment. If no room is free, the slot is not offered.
+- A slot is offered only inside a working-hours block of the veterinarian, outside their time off, without an overlapping appointment of that veterinarian (cancelled appointments free the slot), and with at least one assignable room free for the whole slot. If no room is free, the slot is not offered.
+- Slot starts are fixed: start of each (merged) schedule block plus multiples of the slot duration; occupied ones are skipped. A 15-minute appointment at 08:00 in an 08:00–10:00 block yields 08:30, 09:00, 09:30 — starts never drift.
+- Only rooms in `MAINTENANCE` are excluded by status; `OCCUPIED` just means "in use right now" and does not remove the room from future slots. A room with an overlapping appointment is busy for that slot.
 - Pending requests without an assigned veterinarian or room (FR_30, BR_16) also reserve capacity: each overlapping one uses one unit of veterinarian capacity and one of room capacity, and the slot is offered only if there are strictly more free veterinarians and more free rooms than such requests. With one veterinarian and one room, a single pending request already removes that time from the offered slots.
-- Slots in the past are not offered, and a slot must fit entirely inside the free interval: a block from 08:00 to 08:45 offers only 08:00–08:30 with 30-minute slots.
-- The calculation lives in `services.available_slots()`, built on the reusable primitives `services.free_intervals(vet, day)`, `services.free_rooms(start, end)` and `services.is_slot_available(vet, start, end)`. The booking, confirmation/room-assignment and rescheduling tasks (FR_30, FR_32, FR_36, FR_40, BR_19) must call `is_slot_available` / `free_rooms` instead of re-implementing BR_18. The listing loads vets, the day's schedules, the day's time off, the day's appointments and the rooms in 5 fixed queries and computes the rest in memory (NFR_10); `test_available_slots.py` pins that with `django_assert_num_queries`.
+- Slots in the past are not offered, and a slot must fit entirely inside its schedule block.
+- The calculation lives in `services.available_slots()`, built on the reusable primitives `services.free_intervals(vet, day)`, `services.free_rooms(start, end)` and `services.is_slot_available(vet, start, end)` — the latter also validates that the start is on the fixed grid, so it answers "is this a valid slot?" for booking, confirmation/assignment and rescheduling (FR_30, FR_32, FR_36, FR_40, BR_19); those tasks must call it instead of re-implementing BR_18. The listing loads vets, the day's schedules, the day's time off, the day's appointments and the rooms in 5 fixed queries and computes the rest in memory (NFR_10); `test_available_slots.py` pins that with `django_assert_num_queries`.
 
 ## Frontend
 

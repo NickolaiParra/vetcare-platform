@@ -15,6 +15,7 @@ from .models import (
     AppointmentStatus,
     Room,
     RoomStatus,
+    ServiceType,
     VeterinarianSchedule,
     VeterinarianTimeOff,
 )
@@ -113,6 +114,21 @@ def delete_time_off(time_off: VeterinarianTimeOff) -> None:
 # Duración por defecto de una franja ofrecida para una cita.
 DEFAULT_SLOT_DURATION = timedelta(minutes=30)
 
+# Duración de la cita según el tipo de servicio (FR_30). La define la clínica, no el cliente:
+# el propietario elige el tipo de servicio y el servidor deriva la duración de la franja.
+SERVICE_TYPE_DURATIONS = {
+    ServiceType.GENERAL_CONSULTATION: 30,
+    ServiceType.VACCINATION: 15,
+    ServiceType.FOLLOW_UP: 15,
+}
+
+
+def slot_duration_for(service_type: str | None) -> timedelta:
+    """Duración de la franja para un tipo de servicio (FR_30); sin tipo, la duración estándar."""
+    if service_type is None:
+        return DEFAULT_SLOT_DURATION
+    return timedelta(minutes=SERVICE_TYPE_DURATIONS[service_type])
+
 
 @dataclass(frozen=True)
 class AvailableSlot:
@@ -164,21 +180,27 @@ def _day_bounds(day: date) -> tuple[datetime, datetime]:
     return start, end
 
 
+def _schedule_blocks(day, schedules):
+    """Bloques de horario del día como intervalos [inicio, fin), unidos."""
+    return _merge_intervals(
+        [
+            (
+                timezone.make_aware(datetime.combine(day, block.start_time)),
+                timezone.make_aware(datetime.combine(day, block.end_time)),
+            )
+            for block in schedules
+        ]
+    )
+
+
 def _free_intervals_from(day, schedules, time_off, appointments):
     """Intervalos libres a partir de filas ya cargadas: bloques de horario del día, ausencias y
     citas (sin las canceladas) que tocan el día."""
-    blocks = [
-        (
-            timezone.make_aware(datetime.combine(day, block.start_time)),
-            timezone.make_aware(datetime.combine(day, block.end_time)),
-        )
-        for block in schedules
-    ]
     busy = [(period.start_at, period.end_at) for period in time_off]
     busy += [
         (appointment.scheduled_start, appointment.scheduled_end) for appointment in appointments
     ]
-    return _subtract_intervals(_merge_intervals(blocks), _merge_intervals(busy))
+    return _subtract_intervals(_schedule_blocks(day, schedules), _merge_intervals(busy))
 
 
 def _covers(intervals, start: datetime, end: datetime) -> bool:
@@ -207,7 +229,9 @@ def free_intervals(vet: User, day: date) -> list[tuple[datetime, datetime]]:
 
 
 def free_rooms(start: datetime, end: datetime) -> list[Room]:
-    """Consultorios en estado AVAILABLE y sin citas (salvo canceladas) en [inicio, fin)."""
+    """Consultorios que se pueden asignar en [inicio, fin): los que no están en mantenimiento y
+    sin citas (salvo canceladas) en la franja. El estado OCCUPIED solo dice que el consultorio
+    está en uso ahora; no lo saca de las franjas futuras."""
     busy_room_ids = set(
         Appointment.objects.filter(
             room__isnull=False,
@@ -219,27 +243,34 @@ def free_rooms(start: datetime, end: datetime) -> list[Room]:
     )
     return [
         room
-        for room in Room.objects.filter(status=RoomStatus.AVAILABLE)
+        for room in Room.objects.exclude(status=RoomStatus.MAINTENANCE)
         if room.pk not in busy_room_ids
     ]
 
 
 def is_slot_available(vet: User, start: datetime, end: datetime) -> bool:
-    """True si el veterinario puede atender toda la franja [start, end) (BR_18): dentro de su
-    horario semanal, fuera de sus ausencias y sin citas superpuestas (salvo canceladas).
-    ``start`` y ``end`` deben ser datetimes con zona horaria. Las tareas de reserva, confirmación
-    y reprogramación (FR_30, FR_32, FR_36, FR_40, BR_19) deben usar esta función y ``free_rooms``
-    en lugar de reimplementar la regla."""
+    """True si [start, end) es una franja ofrecida al veterinario (BR_18, BR_19): ``start`` es un
+    inicio válido de la rejilla fija (inicio de un bloque de horario más múltiplos de la duración
+    de la franja) y toda la franja está libre: dentro del horario, fuera de ausencias y sin citas
+    superpuestas (salvo canceladas). ``start`` y ``end`` deben ser datetimes con zona horaria.
+    Las tareas de reserva, confirmación y reprogramación (FR_30, FR_32, FR_36, FR_40) deben usar
+    esta función y ``free_rooms`` en lugar de reimplementar la regla."""
     if end <= start:
         return False
-    first_day = timezone.localtime(start).date()
-    last_day = timezone.localtime(end - timedelta(microseconds=1)).date()
-    intervals: list[tuple[datetime, datetime]] = []
-    day = first_day
-    while day <= last_day:
-        intervals += free_intervals(vet, day)
-        day += timedelta(days=1)
-    return _covers(intervals, start, end)
+    duration = end - start
+    day = timezone.localtime(start).date()
+    blocks = _schedule_blocks(
+        day, VeterinarianSchedule.objects.filter(veterinarian=vet, day_of_week=day.weekday())
+    )
+    grid_start = any(
+        block_start <= start
+        and end <= block_end
+        and (start - block_start) % duration == timedelta(0)
+        for block_start, block_end in blocks
+    )
+    if not grid_start:
+        return False
+    return _covers(free_intervals(vet, day), start, end)
 
 
 def available_slots(
@@ -252,8 +283,9 @@ def available_slots(
 
     Una franja se ofrece solo si cae dentro de un bloque de horario semanal del veterinario,
     fuera de sus ausencias, sin citas superpuestas (salvo canceladas) de ese veterinario y con
-    al menos un consultorio disponible durante toda la franja (BR_17). No se ofrecen franjas
-    pasadas ni que no quepan completas en el intervalo libre.
+    al menos un consultorio disponible durante toda la franja (BR_17). Los inicios son fijos:
+    inicio de cada bloque de horario más múltiplos de la duración de la franja, y las ocupadas
+    se descartan. No se ofrecen franjas pasadas ni que no quepan completas en el bloque.
 
     Las solicitudes pendientes sin asignar (sin veterinario o sin consultorio, FR_30) también
     reservan capacidad: la franja solo se ofrece si hay más veterinarios libres y más
@@ -293,9 +325,12 @@ def available_slots(
         # Solicitud pendiente sin asignar (FR_30): reserva una unidad de cada capacidad.
         if appointment.veterinarian_id is None or appointment.room_id is None:
             unassigned.append((appointment.scheduled_start, appointment.scheduled_end))
-    available_rooms = list(Room.objects.filter(status=RoomStatus.AVAILABLE))
+    available_rooms = list(Room.objects.exclude(status=RoomStatus.MAINTENANCE))
     room_busy = {room_id: _merge_intervals(pairs) for room_id, pairs in room_busy.items()}
 
+    blocks_by_vet = {
+        vet: _schedule_blocks(day, schedules_by_vet[vet.pk]) for vet in vets
+    }
     free_by_vet = {
         vet: _free_intervals_from(
             day,
@@ -324,11 +359,15 @@ def available_slots(
     target_vets = [vet for vet in vets if veterinarian is None or vet.pk == veterinarian.pk]
     slots: list[AvailableSlot] = []
     for vet in target_vets:
-        for free_start, free_end in free_by_vet[vet]:
-            cursor = free_start
-            while cursor + slot_duration <= free_end:
+        free = free_by_vet[vet]
+        # Inicios fijos de la rejilla: inicio del bloque + múltiplos de la duración. Una cita o
+        # ausencia de duración rara no desplaza las demás franjas del día; solo descarta las
+        # que quedan ocupadas.
+        for block_start, block_end in blocks_by_vet[vet]:
+            cursor = block_start
+            while cursor + slot_duration <= block_end:
                 slot_start, slot_end = cursor, cursor + slot_duration
-                if slot_start >= now:
+                if slot_start >= now and _covers(free, slot_start, slot_end):
                     unassigned_n = unassigned_count(slot_start, slot_end)
                     free_vets = free_vets_count(slot_start, slot_end)
                     rooms = rooms_free_at(slot_start, slot_end)

@@ -156,7 +156,7 @@ def test_sin_sesion_no_hay_acceso():
 # --- Cálculo de franjas (FR_38, BR_18) ------------------------------------------------------
 
 
-def test_franjas_dentro_del_horario_semanal(owner_client, vet, room):
+def test_franjas_dentro_del_horario_semanal(owner_client, receptionist_client, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
@@ -164,6 +164,7 @@ def test_franjas_dentro_del_horario_semanal(owner_client, vet, room):
     assert response.status_code == 200
     body = response.json()
     assert body["date"] == day.isoformat()
+    assert body["service_type"] is None
     assert body["slot_duration_minutes"] == 30
     assert slot_starts(body) == expected_starts(day, [((8, 0), (12, 0))])
 
@@ -172,8 +173,14 @@ def test_franjas_dentro_del_horario_semanal(owner_client, vet, room):
     assert first["veterinarian_name"] == "Ana Ruiz"
     assert parse_datetime(first["start"]) == at(day, 8, 0)
     assert parse_datetime(first["end"]) == at(day, 8, 30)
-    assert [r["id"] for r in first["rooms"]] == [room.id]
-    assert first["rooms"][0]["room_number_name"] == "Consultorio 1"
+    # El propietario no ve los consultorios (FR_36): solo la recepción los asigna.
+    assert "rooms" not in first
+
+    # La recepción sí ve los consultorios libres de cada franja.
+    body_recep = receptionist_client.get(SLOTS, {"date": day.isoformat()}).json()
+    first_recep = body_recep["slots"][0]
+    assert [r["id"] for r in first_recep["rooms"]] == [room.id]
+    assert first_recep["rooms"][0]["room_number_name"] == "Consultorio 1"
 
 
 def test_la_ausencia_quita_las_franjas(owner_client, vet, room):
@@ -226,7 +233,7 @@ def test_sin_consultorio_libre_no_hay_franja(owner_client, vet, room, pet):
     assert len(starts) == 7
 
 
-def test_con_dos_consultorios_la_franja_sigue_con_el_libre(owner_client, vet, room, pet):
+def test_con_dos_consultorios_la_franja_sigue_con_el_libre(receptionist_client, vet, room, pet):
     room2 = Room.objects.create(room_number_name="Consultorio 2", location="Planta alta")
     otro_vet = accounts.create_user(
         email="otto.paz2@vetcare.co",
@@ -239,7 +246,7 @@ def test_con_dos_consultorios_la_franja_sigue_con_el_libre(owner_client, vet, ro
     add_schedule(vet, day, (8, 0), (12, 0))
     add_appointment(pet, day, (10, 0), (10, 30), veterinarian=otro_vet, room=room)
 
-    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    body = receptionist_client.get(SLOTS, {"date": day.isoformat()}).json()
     assert slot_starts(body) == expected_starts(day, [((8, 0), (12, 0))])
     slot_10 = next(s for s in body["slots"] if parse_datetime(s["start"]) == at(day, 10, 0))
     assert [r["id"] for r in slot_10["rooms"]] == [room2.id]
@@ -253,6 +260,17 @@ def test_consultorio_en_mantenimiento_no_se_ofrece(owner_client, vet, room):
 
     body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
     assert body["slots"] == []
+
+
+def test_consultorio_ocupado_ahora_sigue_ofreciendose(owner_client, vet, room):
+    # OCCUPIED solo indica uso actual; no saca el consultorio de las franjas futuras.
+    room.status = RoomStatus.OCCUPIED
+    room.save(update_fields=["status"])
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (9, 0))
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    assert slot_starts(body) == expected_starts(day, [((8, 0), (9, 0))])
 
 
 def test_varios_bloques_de_horario_el_mismo_dia(owner_client, vet, room):
@@ -303,24 +321,66 @@ def test_no_se_ofrecen_franjas_pasadas(owner_client, vet, room):
     assert all(gap == timedelta(minutes=30) for gap in gaps)
 
 
+def test_los_inicios_no_se_desplazan_con_una_cita_corta(owner_client, vet, room, pet):
+    # Bloque 08:00–10:00 y cita de 15 min a las 08:00: con inicios fijos desde el inicio del
+    # bloque, las franjas de 30 min son 08:30, 09:00 y 09:30 (no 08:15, 08:45, 09:15).
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (10, 0))
+    add_appointment(pet, day, (8, 0), (8, 15), veterinarian=vet, room=room)
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    assert slot_starts(body) == [at(day, 8, 30), at(day, 9, 0), at(day, 9, 30)]
+
+
+def test_los_inicios_no_se_desplazan_con_una_ausencia_rara(owner_client, vet, room):
+    # Ausencia que termina a las 09:10: la franja de 09:00 queda descartada y la siguiente es 09:30.
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (10, 0))
+    add_time_off(vet, day, (8, 0), (9, 10))
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    assert slot_starts(body) == [at(day, 9, 30)]
+
+
+def test_la_rejilla_sigue_el_inicio_del_bloque(owner_client, vet, room):
+    # Bloque que empieza a las 08:10: los inicios son 08:10, 08:40, 09:10...
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 10), (9, 40))
+
+    body = owner_client.get(SLOTS, {"date": day.isoformat()}).json()
+    assert slot_starts(body) == [at(day, 8, 10), at(day, 8, 40), at(day, 9, 10)]
+
+
 # --- Parámetros de consulta -----------------------------------------------------------------
 
 
-def test_duracion_personalizada(owner_client, vet, room):
+def test_el_tipo_de_servicio_define_la_duracion(owner_client, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    body = owner_client.get(SLOTS, {"date": day.isoformat(), "duration_minutes": 60}).json()
-    assert body["slot_duration_minutes"] == 60
-    assert slot_starts(body) == expected_starts(day, [((8, 0), (12, 0))], duration_minutes=60)
+    body = owner_client.get(
+        SLOTS, {"date": day.isoformat(), "service_type": ServiceType.VACCINATION}
+    ).json()
+    assert body["service_type"] == ServiceType.VACCINATION
+    assert body["slot_duration_minutes"] == 15  # la duración la define la clínica, no el cliente
+    assert slot_starts(body) == expected_starts(day, [((8, 0), (12, 0))], duration_minutes=15)
 
 
-@pytest.mark.parametrize("duration", ["0", "-5", "1441"])
-def test_duracion_invalida(owner_client, duration):
+@pytest.mark.parametrize("service_type", ["SPA", "30", "GENERAL_CONSULTATION_X"])
+def test_tipo_de_servicio_invalido(owner_client, service_type):
     response = owner_client.get(
-        SLOTS, {"date": next_weekday(0).isoformat(), "duration_minutes": duration}
+        SLOTS, {"date": next_weekday(0).isoformat(), "service_type": service_type}
     )
     assert response.status_code == 400
+
+
+def test_no_se_acepta_duracion_en_minutos(owner_client):
+    # El cliente no inventa duraciones: duration_minutes ya no es un parámetro válido.
+    response = owner_client.get(
+        SLOTS, {"date": next_weekday(0).isoformat(), "duration_minutes": 1}
+    )
+    assert response.status_code == 200
+    assert response.json()["slot_duration_minutes"] == 30  # se ignora y usa la estándar
 
 
 def test_la_fecha_es_obligatoria(owner_client):
@@ -542,6 +602,20 @@ def test_free_rooms_en_un_intervalo(vet, room, pet):
     }
 
 
+def test_free_rooms_solo_excluye_mantenimiento(vet, pet):
+    from apps.scheduling import services
+
+    ocupado = Room.objects.create(room_number_name="Consultorio 1", status=RoomStatus.OCCUPIED)
+    mantenimiento = Room.objects.create(
+        room_number_name="Consultorio 2", status=RoomStatus.MAINTENANCE
+    )
+    day = next_weekday(0)
+
+    rooms = services.free_rooms(at(day, 10, 0), at(day, 10, 30))
+    assert [r.pk for r in rooms] == [ocupado.pk]  # OCCUPIED no saca el consultorio; MAINTENANCE sí
+    assert mantenimiento.pk not in {r.pk for r in rooms}
+
+
 def test_is_slot_available(vet, room, pet):
     from apps.scheduling import services
 
@@ -552,6 +626,8 @@ def test_is_slot_available(vet, room, pet):
 
     assert services.is_slot_available(vet, at(day, 8, 0), at(day, 8, 30)) is True
     assert services.is_slot_available(vet, at(day, 8, 30), at(day, 9, 0)) is True
+    # libre pero fuera de la rejilla fija:
+    assert services.is_slot_available(vet, at(day, 8, 15), at(day, 8, 45)) is False
     assert services.is_slot_available(vet, at(day, 9, 0), at(day, 9, 30)) is False  # ausencia
     assert services.is_slot_available(vet, at(day, 10, 0), at(day, 10, 30)) is True
     assert services.is_slot_available(vet, at(day, 10, 15), at(day, 10, 45)) is False  # solapa cita
