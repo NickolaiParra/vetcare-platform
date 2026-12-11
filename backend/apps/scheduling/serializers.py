@@ -3,10 +3,12 @@
 from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
+from apps.clients.models import Pet
 
 from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
 
 APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
+PET_ERROR = {"does_not_exist": "No hay ninguna mascota con ese id."}
 
 
 def veterinarian_queryset():
@@ -126,3 +128,43 @@ class AvailableSlotsSerializer(serializers.Serializer):
     service_type = serializers.ChoiceField(choices=ServiceType.choices)
     slot_duration_minutes = serializers.IntegerField()
     slots = AvailableSlotSerializer(many=True)
+
+
+class AppointmentRequestSerializer(serializers.Serializer):
+    """Solicitud de cita en línea del propietario (FR_30): mascota, veterinario y franja de las
+    ofrecidas, más el tipo de servicio, que define la duración."""
+
+    pet = serializers.PrimaryKeyRelatedField(queryset=Pet.objects.all(), error_messages=PET_ERROR)
+    veterinarian = serializers.PrimaryKeyRelatedField(
+        queryset=veterinarian_queryset().filter(is_active=True),
+        error_messages=VETERINARIAN_ERROR,
+    )
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
+    scheduled_start = serializers.DateTimeField()
+    initial_reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AppointmentSerializer(serializers.ModelSerializer):
+    """Cita: una solicitud pendiente (BR_16) o una cita confirmada por la recepción."""
+
+    pet_name = serializers.CharField(source="pet.name", read_only=True)
+    veterinarian_name = serializers.CharField(source="veterinarian.get_full_name", read_only=True)
+
+    class Meta:
+        model = Appointment
+        fields = [
+            "id",
+            "pet",
+            "pet_name",
+            "owner",
+            "veterinarian",
+            "veterinarian_name",
+            "room",
+            "service_type",
+            "scheduled_start",
+            "scheduled_end",
+            "status",
+            "initial_reason",
+            "created_at",
+        ]
+        read_only_fields = fields
