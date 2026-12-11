@@ -127,6 +127,12 @@ SPECTACULAR_SETTINGS = {
     "SCHEMA_PATH_PREFIX": r"/api/",
     "COMPONENT_SPLIT_REQUEST": True,
     "SWAGGER_UI_SETTINGS": {"persistAuthorization": True, "displayRequestDuration": True},
+    # Evita la colisión de nombres entre los enum "status" de distintos modelos (p. ej. mascota y
+    # cita) en el esquema OpenAPI.
+    "ENUM_NAME_OVERRIDES": {
+        "AppointmentStatusEnum": "apps.scheduling.models.AppointmentStatus",
+        "PetStatusEnum": "apps.clients.models.PetStatus",
+    },
     "TAGS": [
         {"name": "accounts", "description": "Login, sesión, personal y cuentas de propietarios."},
         {"name": "clients", "description": "Propietarios, mascotas y especies."},

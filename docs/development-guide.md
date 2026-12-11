@@ -235,6 +235,21 @@ Rules (BR_18, BR_17):
 - The calculation lives in `services.available_slots(day, veterinarian=None, slot_duration=..., exclude_appointment=None, now=None)`, built on the reusable primitives `services.free_intervals(vet, day)` and `services.free_rooms(start, end)` — both share the same interval helpers (`_rooms_free_from` for rooms, `_free_intervals_from` for vets) with the listing. `services.is_slot_available(vet, start, end, exclude_appointment=None, now=None)` answers whether a single slot would be offered — it runs the exact same check as the listing, so the two cannot disagree; booking, confirmation/assignment and rescheduling (FR_30, FR_32, FR_36, FR_40, BR_19) must call it instead of re-implementing BR_18, passing `exclude_appointment` for the appointment being confirmed or moved so it does not block itself. The listing loads vets, the day's schedules, the day's time off, the day's appointments and the rooms in 5 fixed queries and computes the rest in memory (NFR_10); `test_available_slots.py` pins that with `django_assert_num_queries`.
 - Concurrency: the capacity rule above is checked without a lock, so two simultaneous online requests can both pass it (unassigned requests are not covered by the database exclusion constraints). The booking task (T25) and the reception management task (T26, which already plans `select_for_update`) must serialize writes when creating or confirming appointments.
 
+### Online appointment requests
+
+`POST /api/scheduling/appointments/` lets a Pet Owner request an appointment online (FR_30, US_OWNER_01); it stays `PENDING` until the Receptionist confirms it (BR_16). Only the Owner role can use it.
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `POST /api/scheduling/appointments/` | Pet Owner | `{"pet", "veterinarian", "service_type", "scheduled_start", "initial_reason"?}` | `201` with the created appointment. `400` with `code: "business_rule"` if the pet is not the owner's or the slot is not offered |
+
+Rules:
+
+- `pet` must belong to the owner profile linked to the logged-in account; `veterinarian` must be an active veterinarian.
+- `(veterinarian, scheduled_start)` must be a slot offered by `available-slots` for that service type: the check is `services.is_slot_available(vet, start, end)` with `end = start + services.slot_duration_for(service_type)` (BR_18, BR_19). Off-grid, past, busy or capacity-exhausted slots are rejected.
+- The veterinarian row is locked with `select_for_update` during the check + insert so simultaneous requests serialize; the exclusion constraint (BR_17) is the backstop and is translated to `400 business_rule`. The room stays `NULL` until reception assigns it (FR_36).
+- On creation the reception team is notified by e-mail (FR_31, BR_21; console backend in development, see `docker compose logs api`). The pending request already reserves capacity in `available-slots` (the T24 rule), so the slot disappears from the listing for others.
+
 ## Frontend
 
 ```
