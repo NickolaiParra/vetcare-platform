@@ -245,24 +245,31 @@ def free_intervals(vet: User, day: date) -> list[tuple[datetime, datetime]]:
     return _free_intervals_from(day, schedules, time_off, appointments)
 
 
+def _rooms_free_from(available_rooms, room_busy, start: datetime, end: datetime) -> list[Room]:
+    """De ``available_rooms`` (ya sin los de mantenimiento), los consultorios sin citas en
+    [start, end). ``room_busy`` es ``{room_id: intervalos ocupados unidos}``. Es la única regla
+    de consultorios libres: la usa ``free_rooms`` y el listado ``available_slots``."""
+    return [
+        room
+        for room in available_rooms
+        if not _overlaps(room_busy.get(room.pk, []), start, end)
+    ]
+
+
 def free_rooms(start: datetime, end: datetime) -> list[Room]:
     """Consultorios que se pueden asignar en [inicio, fin): los que no están en mantenimiento y
     sin citas (salvo canceladas) en la franja. El estado OCCUPIED solo dice que el consultorio
     está en uso ahora; no lo saca de las franjas futuras."""
-    busy_room_ids = set(
-        Appointment.objects.filter(
-            room__isnull=False,
-            scheduled_start__lt=end,
-            scheduled_end__gt=start,
-        )
-        .exclude(status=AppointmentStatus.CANCELLED)
-        .values_list("room_id", flat=True)
-    )
-    return [
-        room
-        for room in Room.objects.exclude(status=RoomStatus.MAINTENANCE)
-        if room.pk not in busy_room_ids
-    ]
+    busy: defaultdict[int, list] = defaultdict(list)
+    for appointment in Appointment.objects.filter(
+        room__isnull=False,
+        scheduled_start__lt=end,
+        scheduled_end__gt=start,
+    ).exclude(status=AppointmentStatus.CANCELLED):
+        busy[appointment.room_id].append((appointment.scheduled_start, appointment.scheduled_end))
+    room_busy = {room_id: _merge_intervals(pairs) for room_id, pairs in busy.items()}
+    available_rooms = list(Room.objects.exclude(status=RoomStatus.MAINTENANCE))
+    return _rooms_free_from(available_rooms, room_busy, start, end)
 
 
 def is_slot_available(
@@ -377,11 +384,7 @@ def available_slots(
     }
 
     def rooms_free_at(start: datetime, end: datetime) -> list[Room]:
-        return [
-            room
-            for room in available_rooms
-            if not _overlaps(room_busy.get(room.pk, []), start, end)
-        ]
+        return _rooms_free_from(available_rooms, room_busy, start, end)
 
     def free_vets_count(start: datetime, end: datetime) -> int:
         return sum(

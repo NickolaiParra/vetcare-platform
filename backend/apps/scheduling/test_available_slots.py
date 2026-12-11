@@ -312,9 +312,9 @@ def test_no_se_ofrecen_franjas_pasadas(owner_client, vet, room):
     today = timezone.localdate()
     add_schedule(vet, today, (0, 0), (23, 59))
 
+    now = timezone.now()  # se toma antes de la petición: el servicio usa un now igual o posterior
     body = get_slots(owner_client, today).json()
     starts = slot_starts(body)
-    now = timezone.now()
     # A cualquier hora del día (incluido después de las 23:00) solo se ofrecen franjas futuras.
     assert all(start >= now for start in starts)
     gaps = [starts[i + 1] - starts[i] for i in range(len(starts) - 1)]
@@ -649,6 +649,33 @@ def test_exclude_appointment_aparta_la_cita_que_se_gestiona(vet, room, pet):
     assert at(day, 10, 0) in [
         s.start for s in services.available_slots(day=day, exclude_appointment=cita)
     ]
+
+
+def test_el_endpoint_excluye_la_cita_solo_para_la_recepcion(
+    receptionist_client, owner_client, vet, room, pet
+):
+    # La recepción aparta la cita que está confirmando/reprogramando con ?exclude_appointment=.
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    cita = add_appointment(pet, day, (10, 0), (10, 30), status=AppointmentStatus.PENDING)
+
+    sin_excluir = get_slots(receptionist_client, day).json()
+    assert at(day, 10, 0) not in slot_starts(sin_excluir)
+
+    con_excluir = get_slots(
+        receptionist_client, day, exclude_appointment=str(cita.id)
+    ).json()
+    assert at(day, 10, 0) in slot_starts(con_excluir)
+
+    # El propietario no puede usar el parámetro: 403.
+    response = get_slots(owner_client, day, exclude_appointment=str(cita.id))
+    assert response.status_code == 403
+
+    # Un id que no existe es 400.
+    import uuid
+
+    response = get_slots(receptionist_client, day, exclude_appointment=str(uuid.uuid4()))
+    assert response.status_code == 400
 
 
 def test_is_slot_available_coincide_con_el_listado(vet, room, pet):

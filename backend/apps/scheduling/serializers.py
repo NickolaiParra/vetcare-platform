@@ -4,7 +4,9 @@ from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
 
-from .models import ServiceType, VeterinarianSchedule, VeterinarianTimeOff
+from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
+
+APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
 
 
 def veterinarian_queryset():
@@ -83,6 +85,13 @@ class AvailableSlotsQuerySerializer(serializers.Serializer):
     # Tipo de servicio de la cita (FR_30), obligatorio: los inicios de la rejilla dependen de
     # la duración, que el servidor deriva del tipo de servicio. El cliente no inventa duraciones.
     service_type = serializers.ChoiceField(choices=ServiceType.choices)
+    # Cita que se aparta del cálculo (p. ej. la que la recepción confirma o reprograma, FR_32,
+    # FR_36, FR_40). Solo la recepción puede usarlo: la vista lo verifica por rol.
+    exclude_appointment = serializers.PrimaryKeyRelatedField(
+        queryset=Appointment.objects.all(),
+        required=False,
+        error_messages=APPOINTMENT_ERROR,
+    )
 
 
 class SlotRoomSerializer(serializers.Serializer):
