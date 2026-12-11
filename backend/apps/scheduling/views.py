@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import mixins, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -20,6 +20,8 @@ from apps.accounts.services import BusinessRuleError
 from . import services
 from .models import ServiceType
 from .serializers import (
+    AppointmentRequestSerializer,
+    AppointmentSerializer,
     AvailableSlotsQuerySerializer,
     AvailableSlotsSerializer,
     VeterinarianScheduleSerializer,
@@ -31,6 +33,9 @@ ADMIN_ONLY = [HasRole(RoleName.ADMINISTRATOR)]
 
 # El propietario y la recepción ven las franjas disponibles para citar (FR_38).
 SLOT_ROLES = (RoleName.OWNER, RoleName.RECEPTIONIST)
+
+# La solicitud de cita en línea la hace el propietario (FR_30, US_OWNER_01).
+OWNER_ONLY = [HasRole(RoleName.OWNER)]
 
 VETERINARIAN_FILTER = OpenApiParameter(
     "veterinarian",
@@ -190,3 +195,36 @@ def available_slots(request):
     # Solo la recepción ve los consultorios libres de cada franja (FR_36).
     show_rooms = has_any_role(request, [RoleName.RECEPTIONIST])
     return Response(AvailableSlotsSerializer(payload, context={"show_rooms": show_rooms}).data)
+
+
+@extend_schema_view(
+    create=extend_schema(
+        summary="Solicitar una cita en línea",
+        description=(
+            "El propietario solicita una cita eligiendo mascota, tipo de servicio, veterinario y "
+            "una franja de las ofrecidas en available-slots. La cita queda pendiente hasta que la "
+            "recepción la confirma y se le avisa por correo (FR_30, FR_31, BR_16, BR_21)."
+        ),
+        request=AppointmentRequestSerializer,
+        responses={201: AppointmentSerializer, 400: ErrorSerializer},
+    ),
+)
+class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
+    """Solicitudes de cita en línea del propietario (FR_30, BR_16). Solo propietarios."""
+
+    permission_classes = OWNER_ONLY
+    serializer_class = AppointmentSerializer
+
+    def create(self, request):
+        data = AppointmentRequestSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = dict(data.validated_data)
+        pet = values.pop("pet")
+        veterinarian = values.pop("veterinarian")
+        try:
+            appointment = services.request_appointment(
+                owner_user=request.user, pet=pet, veterinarian=veterinarian, **values
+            )
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data, status=status.HTTP_201_CREATED)

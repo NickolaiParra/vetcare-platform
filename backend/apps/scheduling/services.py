@@ -4,11 +4,13 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from django.db import transaction
+from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import RoleName, User
 from apps.accounts.services import BusinessRuleError
+from apps.clients.models import Pet
 
 from .models import (
     Appointment,
@@ -416,3 +418,84 @@ def available_slots(
         key=lambda slot: (slot.start, slot.veterinarian.last_name, slot.veterinarian.first_name)
     )
     return slots
+
+
+# --- Solicitud de cita en línea (T25, FR_30, FR_31, BR_16, BR_21) ------------------------------
+
+
+def notify_reception_new_request(appointment: Appointment) -> None:
+    """FR_31, BR_21: avisa por correo al equipo de recepción de la nueva solicitud pendiente.
+
+    En desarrollo el correo se imprime en la consola (`docker compose logs api`); en producción
+    sale por el servicio de mensajería configurado.
+    """
+    recipients = list(
+        User.objects.filter(roles__role_name=RoleName.RECEPTIONIST, is_active=True)
+        .distinct()
+        .values_list("email", flat=True)
+    )
+    if not recipients:
+        return
+    owner = appointment.owner
+    send_mail(
+        subject=f"Nueva solicitud de cita pendiente · {appointment.pet.name}",
+        message=(
+            "Hay una nueva solicitud de cita pendiente de confirmar:\n\n"
+            f"Propietario: {owner.first_name} {owner.last_name} (cédula {owner.national_id})\n"
+            f"Mascota: {appointment.pet.name}\n"
+            f"Servicio: {appointment.get_service_type_display()}\n"
+            f"Veterinario: {appointment.veterinarian.get_full_name()}\n"
+            f"Franja: {appointment.scheduled_start:%Y-%m-%d %H:%M} – "
+            f"{appointment.scheduled_end:%H:%M}\n"
+            f"Motivo: {appointment.initial_reason or '—'}\n"
+        ),
+        from_email=None,
+        recipient_list=recipients,
+    )
+
+
+@transaction.atomic
+def request_appointment(
+    *,
+    owner_user: User,
+    pet: Pet,
+    veterinarian: User,
+    service_type: str,
+    scheduled_start: datetime,
+    initial_reason: str = "",
+) -> Appointment:
+    """FR_30, BR_16: el propietario solicita una cita en línea (mascota, servicio, franja) y la
+    cita queda pendiente hasta que la recepción la confirma; el consultorio se asigna al
+    confirmar (FR_36), así que aquí queda vacío.
+
+    La franja ``(veterinarian, scheduled_start)`` debe ser una ofrecida por ``available_slots``
+    para ese tipo de servicio (BR_18, BR_19); el fin se deriva de la duración del servicio. El
+    veterinario se bloquea con ``select_for_update`` durante la comprobación y la inserción para
+    serializar solicitudes simultáneas; la restricción de exclusión de la base (BR_17) es la red
+    de seguridad y se traduce a un error de negocio."""
+    owner = getattr(owner_user, "owner_profile", None)
+    if owner is None:
+        raise BusinessRuleError("Tu cuenta no tiene una ficha de propietario vinculada.")
+    if pet.owner_id != owner.pk:
+        raise BusinessRuleError("Esa mascota no está registrada a tu nombre.")
+    scheduled_end = scheduled_start + slot_duration_for(service_type)
+    vet = User.objects.select_for_update().get(pk=veterinarian.pk)
+    if not is_slot_available(vet, scheduled_start, scheduled_end):
+        raise BusinessRuleError("Esa franja ya no está disponible; elige otra.")
+    try:
+        with transaction.atomic():
+            appointment = Appointment.objects.create(
+                pet=pet,
+                owner=owner,
+                veterinarian=vet,
+                room=None,
+                service_type=service_type,
+                scheduled_start=scheduled_start,
+                scheduled_end=scheduled_end,
+                status=AppointmentStatus.PENDING,
+                initial_reason=initial_reason.strip(),
+            )
+    except IntegrityError as exc:
+        raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
+    notify_reception_new_request(appointment)  # FR_31, BR_21
+    return appointment
