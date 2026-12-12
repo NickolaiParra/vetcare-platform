@@ -1,5 +1,6 @@
 """Serializers (DTO de entrada y salida) del módulo Agenda y citas."""
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
@@ -131,14 +132,12 @@ class AvailableSlotsSerializer(serializers.Serializer):
 
 
 class AppointmentRequestSerializer(serializers.Serializer):
-    """Solicitud de cita en línea del propietario (FR_30): mascota, veterinario y franja de las
-    ofrecidas, más el tipo de servicio, que define la duración."""
+    """Solicitud de cita en línea del propietario (FR_30, US_OWNER_01): mascota, tipo de
+    servicio y franja de las ofrecidas, más el motivo. FR_30 no pide veterinario: la recepción
+    asigna veterinario y consultorio al confirmar (FR_32, FR_36). El tipo de servicio define la
+    duración de la franja."""
 
     pet = serializers.PrimaryKeyRelatedField(queryset=Pet.objects.all(), error_messages=PET_ERROR)
-    veterinarian = serializers.PrimaryKeyRelatedField(
-        queryset=veterinarian_queryset().filter(is_active=True),
-        error_messages=VETERINARIAN_ERROR,
-    )
     service_type = serializers.ChoiceField(choices=ServiceType.choices)
     scheduled_start = serializers.DateTimeField()
     initial_reason = serializers.CharField(required=False, allow_blank=True, default="")
@@ -148,7 +147,12 @@ class AppointmentSerializer(serializers.ModelSerializer):
     """Cita: una solicitud pendiente (BR_16) o una cita confirmada por la recepción."""
 
     pet_name = serializers.CharField(source="pet.name", read_only=True)
-    veterinarian_name = serializers.CharField(source="veterinarian.get_full_name", read_only=True)
+    # Puede ser None: la solicitud pendiente todavía no tiene veterinario (FR_32).
+    veterinarian_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_veterinarian_name(self, obj):
+        return obj.veterinarian.get_full_name() if obj.veterinarian else None
 
     class Meta:
         model = Appointment
