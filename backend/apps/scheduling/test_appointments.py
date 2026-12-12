@@ -4,7 +4,6 @@ from datetime import datetime, time, timedelta
 
 import pytest
 from django.core.mail.backends.base import BaseEmailBackend
-from django.test import TestCase
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
@@ -184,7 +183,7 @@ def test_la_duracion_de_la_cita_sale_del_tipo_de_servicio(owner_client, pet, vet
 
 
 def test_la_solicitud_avisa_a_la_recepcion_por_correo(
-    settings, mailoutbox, owner_client, pet, vet, room
+    settings, mailoutbox, django_capture_on_commit_callbacks, owner_client, pet, vet, room
 ):
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     recepcionista = accounts.create_user(
@@ -204,7 +203,7 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    with TestCase.captureOnCommitCallbacks(execute=True):
+    with django_capture_on_commit_callbacks(execute=True):
         response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
 
@@ -230,7 +229,9 @@ class _BackendQueFalla(BaseEmailBackend):
         raise OSError("SMTP no disponible")
 
 
-def test_un_fallo_del_correo_no_deshace_la_solicitud(settings, owner_client, pet, vet, room):
+def test_un_fallo_del_correo_no_deshace_la_solicitud(
+    settings, django_capture_on_commit_callbacks, owner_client, pet, vet, room
+):
     # La notificación se envía con on_commit y tolera fallos: una caída del SMTP no debe
     # deshacer una solicitud válida ni dar 500 al propietario.
     settings.EMAIL_BACKEND = "apps.scheduling.test_appointments._BackendQueFalla"
@@ -244,7 +245,7 @@ def test_un_fallo_del_correo_no_deshace_la_solicitud(settings, owner_client, pet
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    with TestCase.captureOnCommitCallbacks(execute=True):
+    with django_capture_on_commit_callbacks(execute=True):
         response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
     assert Appointment.objects.filter(status=AppointmentStatus.PENDING).count() == 1
@@ -385,9 +386,8 @@ def test_no_se_permite_doble_solicitud_de_la_misma_franja(owner_client, pet, vet
 def test_la_misma_mascota_no_se_cita_dos_veces_en_horarios_solapados(
     owner_client, pet, vet, room
 ):
-    # Caso del auditor: la misma mascota pidiendo 10:00 con un veterinario y 10:00 con otro
-    # ya no es posible (FR_30 no pide veterinario), pero además ninguna mascota puede tener
-    # dos citas que se solapen, sin importar la duración de cada servicio.
+    # La misma mascota no puede tener dos citas que se solapen, sin importar la duración de
+    # cada servicio: 10:00 (consulta general, 30 min) choca con 10:15 (vacunación, 15 min).
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
@@ -480,16 +480,13 @@ def test_la_solicitud_pendiente_bloquea_la_franja_en_el_listado(owner_client, pe
     assert at(day, 10, 0) not in [parse_datetime(s["start"]) for s in despues["slots"]]
 
 
-# --- Bloqueo de la agenda (capacidad compartida entre veterinarios) ---------------------------
-
-
-def test_dos_solicitudes_distintos_vets_un_solo_consultorio(
+def test_segunda_solicitud_en_la_misma_franja_no_cabe_sin_consultorio(
     owner_client, owner_login, pet, vet, room
 ):
-    # Escenario del auditor: 1 consultorio, Ana y Otto libres a las 10:00. Un segundo
-    # propietario que pida la misma franja no cabe: la solicitud pendiente ya reservó el
-    # único consultorio (needs_room) y un veterinario (needs_vet), así que se rechaza en vez
-    # de sobre-reservar.
+    # Regla de capacidad de T24: con 1 consultorio y 2 veterinarios libres a las 10:00, la
+    # primera solicitud pendiente ya reservó el único consultorio (needs_room) y un
+    # veterinario (needs_vet); un segundo propietario que pida la misma franja no cabe y se
+    # rechaza en vez de sobre-reservar.
     otto = accounts.create_user(
         email="otto.paz@vetcare.co",
         password=PASSWORD,
@@ -525,6 +522,9 @@ def test_dos_solicitudes_distintos_vets_un_solo_consultorio(
     assert Appointment.objects.count() == 1
 
 
+# --- Bloqueo de la agenda (capacidad compartida entre veterinarios) ---------------------------
+
+
 def test_lock_agenda_sostiene_el_bloqueo_advisory_por_dia():
     from django.db import connections, transaction
 
@@ -549,11 +549,16 @@ def test_lock_agenda_sostiene_el_bloqueo_advisory_por_dia():
             otra.close()
 
 
-@pytest.mark.django_db(transaction=True)  # sin la transacción envolviendo la prueba
-def test_lock_agenda_fuera_de_transaccion_falla_ruidoso():
+def test_lock_agenda_fuera_de_transaccion_falla_ruidoso(monkeypatch):
     # Fuera de transaction.atomic el bloqueo se liberaría al terminar la sentencia y nadie
     # se enteraría; el error debe ser ruidoso porque T26 llamará lock_agenda desde otros sitios.
+    # Se simula la conexión sin transacción en vez de usar django_db(transaction=True), que
+    # vaciaría todas las tablas (incluida la semilla de las migraciones) al terminar la prueba.
     from apps.scheduling import services
 
+    class _ConexionSinTransaccion:
+        in_atomic_block = False
+
+    monkeypatch.setattr(services, "connection", _ConexionSinTransaccion())
     with pytest.raises(RuntimeError, match="transaction.atomic"):
         services.lock_agenda(next_weekday(0))
