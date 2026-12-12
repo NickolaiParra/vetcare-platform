@@ -217,7 +217,7 @@ class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
     serializer_class = AppointmentSerializer
 
     def create(self, request):
-        data = AppointmentRequestSerializer(data=request.data)
+        data = AppointmentRequestSerializer(data=request.data, context={"request": request})
         data.is_valid(raise_exception=True)
         values = dict(data.validated_data)
         pet = values.pop("pet")
