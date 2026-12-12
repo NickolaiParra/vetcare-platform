@@ -3,6 +3,8 @@
 from datetime import datetime, time, timedelta
 
 import pytest
+from django.core.mail.backends.base import BaseEmailBackend
+from django.test import TestCase
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
@@ -190,16 +192,42 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
     assert response.status_code == 201
 
-    # FR_31, BR_21: la recepción recibe la notificación de la nueva solicitud.
+    # FR_31, BR_21: la recepción recibe la notificación de la nueva solicitud (tras el commit).
     assert len(mailoutbox) == 1
     correo = mailoutbox[0]
     assert correo.to == [recepcionista.email]
     assert "cita pendiente" in correo.subject.lower()
     assert "Firulais" in correo.body
     assert "Ana Ruiz" in correo.body
+
+
+class _BackendQueFalla(BaseEmailBackend):
+    def send_messages(self, messages):
+        raise OSError("SMTP no disponible")
+
+
+def test_un_fallo_del_correo_no_deshace_la_solicitud(settings, owner_client, pet, vet, room):
+    # La notificación se envía con on_commit y tolera fallos: una caída del SMTP no debe
+    # deshacer una solicitud válida ni dar 500 al propietario.
+    settings.EMAIL_BACKEND = "apps.scheduling.test_appointments._BackendQueFalla"
+    accounts.create_user(
+        email="recep2@vetcare.co",
+        password=PASSWORD,
+        first_name="Recep",
+        last_name="Cionista",
+        roles=[RoleName.RECEPTIONIST],
+    )
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    assert response.status_code == 201
+    assert Appointment.objects.filter(status=AppointmentStatus.PENDING).count() == 1
 
 
 def test_sin_recepcionistas_la_solicitud_igual_se_registra(owner_client, pet, vet, room):
@@ -350,3 +378,81 @@ def test_la_solicitud_pendiente_bloquea_la_franja_en_el_listado(owner_client, pe
 
     despues = get_slots(owner_client, day).json()
     assert at(day, 10, 0) not in [parse_datetime(s["start"]) for s in despues["slots"]]
+
+
+# --- Bloqueo de la agenda (capacidad compartida entre veterinarios) ---------------------------
+
+
+def test_dos_solicitudes_distintos_vets_un_solo_consultorio(
+    owner_client, owner_login, pet, vet, room
+):
+    # Escenario del auditor: 1 consultorio, Ana y Otto libres a las 10:00. Un segundo propietario
+    # que pida la misma franja con el otro veterinario no cabe: la solicitud pendiente ya reservó
+    # el único consultorio (needs_room), así que se rechaza en vez de sobre-reservar.
+    otto = accounts.create_user(
+        email="otto.paz@vetcare.co",
+        password=PASSWORD,
+        first_name="Otto",
+        last_name="Paz",
+        roles=[RoleName.VETERINARIAN],
+    )
+    otro_login = accounts.register_owner(
+        email="otro.dueño@vetcare.co",
+        password=PASSWORD,
+        first_name="Otro",
+        last_name="Dueño",
+        national_id="999888777",
+        accept_terms=True,
+    )
+    perro = Species.objects.get(species_name="Perro")
+    mascota_otro = Pet.objects.create(
+        owner=otro_login.user.owner_profile, species=perro, name="Rocky"
+    )
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+
+    primera = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    assert primera.status_code == 201
+
+    otro_client = login_client(otro_login.user)
+    segunda = otro_client.post(
+        APPOINTMENTS, payload(mascota_otro, otto, day, (10, 0)), format="json"
+    )
+    assert segunda.status_code == 400
+    assert segunda.json()["code"] == "business_rule"
+    assert Appointment.objects.count() == 1
+
+
+def test_lock_agenda_sostiene_el_bloqueo_advisory_por_dia():
+    from django.db import connections, transaction
+
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    key = services._agenda_lock_key(day)
+    with transaction.atomic():
+        services.lock_agenda(day)
+        # Otra sesión no consigue el mismo bloqueo hasta que termine la transacción.
+        otra = connections.create_connection("default")
+        try:
+            with otra.cursor() as cursor:
+                cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [key])
+                assert cursor.fetchone()[0] is False
+            # Otro día sí tiene su propia llave.
+            with otra.cursor() as cursor:
+                otro_dia = services._agenda_lock_key(day + timedelta(days=1))
+                cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [otro_dia])
+                assert cursor.fetchone()[0] is True
+        finally:
+            otra.close()
+
+
+@pytest.mark.django_db(transaction=True)  # sin la transacción envolviendo la prueba
+def test_lock_agenda_fuera_de_transaccion_falla_ruidoso():
+    # Fuera de transaction.atomic el bloqueo se liberaría al terminar la sentencia y nadie
+    # se enteraría; el error debe ser ruidoso porque T26 llamará lock_agenda desde otros sitios.
+    from apps.scheduling import services
+
+    with pytest.raises(RuntimeError, match="transaction.atomic"):
+        services.lock_agenda(next_weekday(0))
