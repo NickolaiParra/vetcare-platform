@@ -142,6 +142,15 @@ class AppointmentRequestSerializer(serializers.Serializer):
     scheduled_start = serializers.DateTimeField()
     initial_reason = serializers.CharField(required=False, allow_blank=True, default="")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Las opciones de mascota son solo las del propietario de la cuenta: un id ajeno o
+        # inexistente da el mismo error de validación y no revela qué mascotas existen.
+        request = self.context.get("request")
+        owner = getattr(request.user, "owner_profile", None) if request is not None else None
+        if owner is not None:
+            self.fields["pet"].queryset = Pet.objects.filter(owner=owner)
+
 
 class AppointmentSerializer(serializers.ModelSerializer):
     """Cita: una solicitud pendiente (BR_16) o una cita confirmada por la recepción."""

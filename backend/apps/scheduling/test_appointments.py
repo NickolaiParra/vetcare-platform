@@ -20,6 +20,7 @@ from apps.scheduling.models import (
     ServiceType,
     VeterinarianSchedule,
 )
+from apps.scheduling.serializers import PET_ERROR
 
 pytestmark = pytest.mark.django_db
 
@@ -260,7 +261,7 @@ def test_sin_recepcionistas_la_solicitud_igual_se_registra(owner_client, pet, ve
 # --- Validación de la solicitud -----------------------------------------------------------------
 
 
-def test_la_mascota_debe_ser_del_propietario(owner_client, vet, room):
+def test_la_mascota_debe_ser_del_propietario(owner_client, pet, vet, room):
     otro = accounts.register_owner(
         email="otro@vetcare.co",
         password=PASSWORD,
@@ -274,11 +275,20 @@ def test_la_mascota_debe_ser_del_propietario(owner_client, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    response = owner_client.post(
+    # Las opciones de mascota se limitan a las del propietario: una mascota ajena da exactamente
+    # el mismo error que un id que no existe, sin revelar qué mascotas hay (los id son UUID).
+    ajena = owner_client.post(
         APPOINTMENTS, payload(mascota_ajena, day, (10, 0)), format="json"
     )
-    assert response.status_code == 400
-    assert response.json()["code"] == "business_rule"
+    inexistente = owner_client.post(
+        APPOINTMENTS,
+        {**payload(pet, day, (10, 0)), "pet": "00000000-0000-0000-0000-000000000000"},
+        format="json",
+    )
+    assert ajena.status_code == 400
+    assert inexistente.status_code == 400
+    assert ajena.json() == inexistente.json()
+    assert ajena.json()["pet"] == [PET_ERROR["does_not_exist"]]
     assert not Appointment.objects.exists()
 
 
