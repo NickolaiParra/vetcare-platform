@@ -13,7 +13,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
-from apps.accounts.permissions import HasRole, has_any_role
+from apps.accounts.permissions import HasRole, RoleActionPermission, has_any_role
 from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
@@ -33,9 +33,6 @@ ADMIN_ONLY = [HasRole(RoleName.ADMINISTRATOR)]
 
 # El propietario y la recepción ven las franjas disponibles para citar (FR_38).
 SLOT_ROLES = (RoleName.OWNER, RoleName.RECEPTIONIST)
-
-# La solicitud de cita en línea la hace el propietario (FR_30, US_OWNER_01).
-OWNER_ONLY = [HasRole(RoleName.OWNER)]
 
 VETERINARIAN_FILTER = OpenApiParameter(
     "veterinarian",
@@ -211,9 +208,18 @@ def available_slots(request):
     ),
 )
 class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
-    """Solicitudes de cita en línea del propietario (FR_30, BR_16). Solo propietarios."""
+    """Citas del módulo Agenda: hoy solo la solicitud en línea del propietario (FR_30, BR_16).
 
-    permission_classes = OWNER_ONLY
+    Permisos por acción para que T26 (recepción) y T43 (propietario) reutilicen la misma ruta
+    sin reestructurar: solo ``create`` está permitido y solo para el propietario; cualquier
+    acción que no aparezca en ``role_permissions`` queda denegada por defecto.
+    """
+
+    permission_classes = [RoleActionPermission]
+    # La solicitud de cita en línea la hace el propietario (FR_30, US_OWNER_01).
+    role_permissions = {
+        "create": [RoleName.OWNER],
+    }
     serializer_class = AppointmentSerializer
 
     def create(self, request):
