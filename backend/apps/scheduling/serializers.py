@@ -6,10 +6,11 @@ from rest_framework import serializers
 from apps.accounts.models import RoleName, User
 from apps.clients.models import Pet
 
-from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
+from .models import Appointment, Room, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
 
 APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
 PET_ERROR = {"does_not_exist": "No hay ninguna mascota con ese id."}
+ROOM_ERROR = {"does_not_exist": "No hay ningún consultorio con ese id."}
 
 
 def veterinarian_queryset():
@@ -181,3 +182,24 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class ConfirmAppointmentSerializer(serializers.Serializer):
+    """Confirmación de una solicitud pendiente (FR_32, FR_36, US_RECEPTIONIST_02): el
+    veterinario y el consultorio que la recepción le asigna a la cita."""
+
+    veterinarian = serializers.PrimaryKeyRelatedField(
+        # Solo veterinarios activos: un inactivo no puede atender la cita.
+        queryset=veterinarian_queryset().filter(is_active=True),
+        error_messages=VETERINARIAN_ERROR,
+    )
+    room = serializers.PrimaryKeyRelatedField(
+        queryset=Room.objects.all(), error_messages=ROOM_ERROR
+    )
+
+
+class RescheduleAppointmentSerializer(serializers.Serializer):
+    """Reprogramación (FR_33): nueva franja de inicio. La duración sale del tipo de servicio
+    de la cita, que no cambia."""
+
+    scheduled_start = serializers.DateTimeField()

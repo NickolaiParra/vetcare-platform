@@ -8,7 +8,7 @@ from datetime import timedelta
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
@@ -18,12 +18,14 @@ from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
 from . import services
-from .models import ServiceType
+from .models import AppointmentStatus, ServiceType
 from .serializers import (
     AppointmentRequestSerializer,
     AppointmentSerializer,
     AvailableSlotsQuerySerializer,
     AvailableSlotsSerializer,
+    ConfirmAppointmentSerializer,
+    RescheduleAppointmentSerializer,
     VeterinarianScheduleSerializer,
     VeterinarianTimeOffSerializer,
 )
@@ -60,6 +62,13 @@ EXCLUDE_APPOINTMENT_FILTER = OpenApiParameter(
     OpenApiTypes.UUID,
     description="Id de la cita que se aparta del cálculo para no bloquearse a sí misma "
     "(solo recepción; FR_32, FR_36, FR_40).",
+)
+
+STATUS_FILTER = OpenApiParameter(
+    "status",
+    str,
+    enum=[choice[0] for choice in AppointmentStatus.choices],
+    description="Filtra las citas por estado (p. ej. PENDING para las solicitudes por confirmar).",
 )
 
 
@@ -206,21 +215,79 @@ def available_slots(request):
         request=AppointmentRequestSerializer,
         responses={201: AppointmentSerializer, 400: ErrorSerializer},
     ),
+    list=extend_schema(
+        summary="Listar citas",
+        description=(
+            "Citas de la clínica, con la más próxima primero (FR_32–FR_34). La recepción usa "
+            "este listado para confirmar, reprogramar y cancelar solicitudes."
+        ),
+        parameters=[STATUS_FILTER],
+        responses={200: AppointmentSerializer, 403: ErrorSerializer},
+    ),
+    retrieve=extend_schema(
+        summary="Detalle de una cita",
+        responses={200: AppointmentSerializer, 404: ErrorSerializer},
+    ),
+    confirm=extend_schema(
+        summary="Confirmar una solicitud pendiente",
+        description=(
+            "La recepción confirma una cita pendiente asignándole veterinario y consultorio "
+            "(FR_32, FR_36, US_RECEPTIONIST_02). La franja debe estar ofrecida para ese "
+            "veterinario y el consultorio libre durante toda ella, sin doble reserva (BR_17)."
+        ),
+        request=ConfirmAppointmentSerializer,
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
+    reschedule=extend_schema(
+        summary="Reprogramar una cita a otra franja",
+        description=(
+            "Cambia la franja de inicio de una cita pendiente o confirmada (FR_33); el fin se "
+            "recalcula con la duración del tipo de servicio. La nueva franja debe estar ofrecida "
+            "y, si la cita ya tiene consultorio, este debe quedar libre en ella (BR_17)."
+        ),
+        request=RescheduleAppointmentSerializer,
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
+    cancel=extend_schema(
+        summary="Cancelar una cita",
+        description=(
+            "Cancela una cita pendiente o confirmada (FR_34); su franja vuelve a ofrecerse en "
+            "available-slots (BR_20)."
+        ),
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
 )
-class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
-    """Citas del módulo Agenda: hoy solo la solicitud en línea del propietario (FR_30, BR_16).
+class AppointmentViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Citas del módulo Agenda: la solicitud en línea del propietario (T25, FR_30, BR_16) y
+    la gestión en recepción — listar, confirmar, reprogramar y cancelar (T26, FR_32–FR_34).
 
-    Permisos por acción para que T26 (recepción) y T43 (propietario) reutilicen la misma ruta
-    sin reestructurar: solo ``create`` está permitido y solo para el propietario; cualquier
-    acción que no aparezca en ``role_permissions`` queda denegada por defecto.
+    Permisos por acción para que T43 (propietario) reutilice la misma ruta sin reestructurar:
+    cualquier acción que no aparezca en ``role_permissions`` queda denegada por defecto.
     """
 
     permission_classes = [RoleActionPermission]
-    # La solicitud de cita en línea la hace el propietario (FR_30, US_OWNER_01).
+    # La solicitud en línea la hace el propietario (FR_30); la gestión, la recepción (T26).
     role_permissions = {
         "create": [RoleName.OWNER],
+        "list": [RoleName.RECEPTIONIST],
+        "retrieve": [RoleName.RECEPTIONIST],
+        "confirm": [RoleName.RECEPTIONIST],
+        "reschedule": [RoleName.RECEPTIONIST],
+        "cancel": [RoleName.RECEPTIONIST],
     }
     serializer_class = AppointmentSerializer
+
+    def get_queryset(self):
+        queryset = services.appointment_queryset()
+        status_param = self.request.query_params.get("status")
+        if status_param:
+            queryset = queryset.filter(status=status_param)
+        return queryset
 
     def create(self, request):
         data = AppointmentRequestSerializer(data=request.data, context={"request": request})
@@ -234,3 +301,41 @@ class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         except BusinessRuleError as exc:
             raise _business_error(exc) from exc
         return Response(AppointmentSerializer(appointment).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        """Confirma una solicitud pendiente asignándole veterinario y consultorio (FR_32, FR_36)."""
+        appointment = self.get_object()
+        data = ConfirmAppointmentSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            appointment = services.confirm_appointment(
+                appointment_id=appointment.pk, **data.validated_data
+            )
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)
+
+    @action(detail=True, methods=["post"])
+    def reschedule(self, request, pk=None):
+        """Reprograma una cita a una nueva franja (FR_33)."""
+        appointment = self.get_object()
+        data = RescheduleAppointmentSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            appointment = services.reschedule_appointment(
+                appointment_id=appointment.pk, **data.validated_data
+            )
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """Cancela una cita pendiente o confirmada (FR_34); la franja se libera (BR_20)."""
+        appointment = self.get_object()
+        try:
+            appointment = services.cancel_appointment(appointment_id=appointment.pk)
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)

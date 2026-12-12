@@ -553,3 +553,137 @@ def request_appointment(
     # La notificación sale solo si la transacción se confirma, y sin bloquear la escritura.
     transaction.on_commit(lambda: notify_reception_new_request(appointment))  # FR_31, BR_21
     return appointment
+
+
+# --- Gestión de citas en recepción (T26, FR_32–FR_36, BR_17, BR_20) ----------------------------
+
+
+def appointment_queryset():
+    """Citas para la recepción: todas, con la más próxima primero (FR_32–FR_34)."""
+    return Appointment.objects.select_related("pet", "owner", "veterinarian", "room").order_by(
+        "scheduled_start"
+    )
+
+
+def _locked_appointment(appointment_id) -> Appointment:
+    """La cita con bloqueo de fila (``select_for_update``). Llamar dentro de ``lock_agenda``."""
+    return Appointment.objects.select_for_update().get(pk=appointment_id)
+
+
+def _check_pet_free(appointment: Appointment, start: datetime, end: datetime) -> None:
+    """La mascota de la cita no puede tener otra cita (salvo cancelada) que se solape."""
+    if (
+        Appointment.objects.filter(
+            pet_id=appointment.pet_id, scheduled_start__lt=end, scheduled_end__gt=start
+        )
+        .exclude(status=AppointmentStatus.CANCELLED)
+        .exclude(pk=appointment.pk)
+        .exists()
+    ):
+        raise BusinessRuleError("Esa mascota ya tiene otra cita en ese horario.")
+
+
+@transaction.atomic
+def confirm_appointment(*, appointment_id, veterinarian: User, room: Room) -> Appointment:
+    """FR_32, FR_36, BR_17: la recepción confirma una solicitud pendiente asignándole
+    veterinario y consultorio (US_RECEPTIONIST_02); la cita pasa a CONFIRMED.
+
+    ``(veterinarian, scheduled_start)`` debe ser una franja ofrecida por ``available_slots``
+    para el tipo de servicio de la cita, con la propia cita excluida del cálculo
+    (``exclude_appointment``) para que no se bloquee a sí misma, y el consultorio debe
+    estar libre durante toda la franja (``free_rooms``: sin citas y no en mantenimiento).
+    Se toma ``lock_agenda`` del día y ``select_for_update`` de la fila; la restricción de
+    exclusión de la base (BR_17) es la red de seguridad."""
+    _check_veterinarian(veterinarian)
+    day = timezone.localtime(
+        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
+    ).date()
+    lock_agenda(day)
+    appointment = _locked_appointment(appointment_id)
+    if appointment.status != AppointmentStatus.PENDING:
+        raise BusinessRuleError("Solo se pueden confirmar solicitudes pendientes.")
+    start, end = appointment.scheduled_start, appointment.scheduled_end
+    _check_pet_free(appointment, start, end)
+    if not is_slot_available(veterinarian, start, end, exclude_appointment=appointment):
+        raise BusinessRuleError("Esa franja ya no está disponible para ese veterinario.")
+    if room not in free_rooms(start, end):
+        raise BusinessRuleError("Ese consultorio no está disponible en esa franja.")
+    appointment.veterinarian = veterinarian
+    appointment.room = room
+    appointment.status = AppointmentStatus.CONFIRMED
+    try:
+        with transaction.atomic():
+            appointment.save(update_fields=["veterinarian", "room", "status"])
+    except IntegrityError as exc:
+        raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
+    return appointment
+
+
+@transaction.atomic
+def reschedule_appointment(*, appointment_id, scheduled_start: datetime) -> Appointment:
+    """FR_33, BR_17, BR_20: la recepción reprograma una cita pendiente o confirmada a una nueva
+    franja. El fin se recalcula con la duración del tipo de servicio; veterinario,
+    consultorio, mascota y estado se conservan.
+
+    La nueva franja debe estar ofrecida (``is_slot_available`` con ``exclude_appointment`` si
+    ya tiene veterinario; cualquier veterinario si todavía no tiene) y, si la cita ya tiene
+    consultorio, este debe estar libre en la nueva franja. Se toman ``lock_agenda`` de los
+    días afectado y nuevo (en orden de fecha, para no interbloquearse) y ``select_for_update``
+    de la fila; la restricción de exclusión (BR_17) es la red de seguridad."""
+    old_day = timezone.localtime(
+        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
+    ).date()
+    new_day = timezone.localtime(scheduled_start).date()
+    for day in sorted({old_day, new_day}):
+        lock_agenda(day)
+    appointment = _locked_appointment(appointment_id)
+    if appointment.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
+        raise BusinessRuleError("Solo se pueden reprogramar citas pendientes o confirmadas.")
+    new_end = scheduled_start + slot_duration_for(appointment.service_type)
+    _check_pet_free(appointment, scheduled_start, new_end)
+    if appointment.veterinarian_id is not None:
+        offered = is_slot_available(
+            appointment.veterinarian, scheduled_start, new_end, exclude_appointment=appointment
+        )
+    else:
+        offered = any(
+            slot.start == scheduled_start
+            for slot in available_slots(
+                day=new_day,
+                slot_duration=new_end - scheduled_start,
+                exclude_appointment=appointment,
+            )
+        )
+    if not offered:
+        raise BusinessRuleError("Esa franja ya no está disponible; elige otra.")
+    if appointment.room_id is not None and appointment.room not in free_rooms(
+        scheduled_start, new_end
+    ):
+        raise BusinessRuleError("El consultorio asignado no está disponible en la nueva franja.")
+    appointment.scheduled_start = scheduled_start
+    appointment.scheduled_end = new_end
+    try:
+        with transaction.atomic():
+            appointment.save(update_fields=["scheduled_start", "scheduled_end"])
+    except IntegrityError as exc:
+        raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
+    return appointment
+
+
+@transaction.atomic
+def cancel_appointment(*, appointment_id) -> Appointment:
+    """FR_34, BR_20: la recepción cancela una cita pendiente o confirmada; la franja queda
+    libre en el listado de franjas disponibles (las canceladas no cuentan). Una cita ya
+    cancelada, completada o con inasistencia no se puede cancelar de nuevo."""
+    day = timezone.localtime(
+        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
+    ).date()
+    lock_agenda(day)
+    appointment = _locked_appointment(appointment_id)
+    if appointment.status == AppointmentStatus.CANCELLED:
+        raise BusinessRuleError("Esa cita ya está cancelada.")
+    if appointment.status in (AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW):
+        raise BusinessRuleError("Esa cita ya se realizó; no se puede cancelar.")
+    appointment.status = AppointmentStatus.CANCELLED
+    appointment.save(update_fields=["status"])
+    return appointment
