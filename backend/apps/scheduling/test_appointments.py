@@ -11,11 +11,12 @@ from rest_framework.test import APIClient
 
 from apps.accounts import services as accounts
 from apps.accounts.models import RoleName
-from apps.clients.models import Pet, Species
+from apps.clients.models import Pet, PetStatus, Species
 from apps.scheduling.models import (
     Appointment,
     AppointmentStatus,
     Room,
+    RoomStatus,
     ServiceType,
     VeterinarianSchedule,
 )
@@ -90,10 +91,11 @@ def add_schedule(vet, day, start, end):
     )
 
 
-def payload(pet, vet, day, start, **overrides):
+def payload(pet, day, start, **overrides):
+    # FR_30, US_OWNER_01: mascota, tipo de servicio y franja; el veterinario no se elige
+    # (la recepción lo asigna al confirmar, FR_32).
     data = {
         "pet": str(pet.id),
-        "veterinarian": str(vet.id),
         "service_type": ServiceType.GENERAL_CONSULTATION,
         "scheduled_start": at(day, *start).isoformat(),
         "initial_reason": "Cojea de la pata trasera",
@@ -123,13 +125,13 @@ def test_solo_el_propietario_solicita_cita_en_linea(role, pet, vet):
         roles=[role],
     )
     client = login_client(user)
-    response = client.post(APPOINTMENTS, payload(pet, vet, next_weekday(0), (8, 0)), format="json")
+    response = client.post(APPOINTMENTS, payload(pet, next_weekday(0), (8, 0)), format="json")
     assert response.status_code == 403
 
 
 def test_sin_sesion_no_se_solicita_cita(pet, vet):
     response = APIClient().post(
-        APPOINTMENTS, payload(pet, vet, next_weekday(0), (8, 0)), format="json"
+        APPOINTMENTS, payload(pet, next_weekday(0), (8, 0)), format="json"
     )
     assert response.status_code == 401
 
@@ -141,16 +143,18 @@ def test_solicitar_cita_queda_pendiente(owner_client, pet, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
     body = response.json()
     # BR_16: queda pendiente hasta que la recepción la confirma.
     assert body["status"] == AppointmentStatus.PENDING
     assert body["pet"] == str(pet.id)
     assert body["pet_name"] == "Firulais"
-    assert body["veterinarian"] == str(vet.id)
-    assert body["veterinarian_name"] == "Ana Ruiz"
-    assert body["room"] is None  # el consultorio se asigna al confirmar (FR_36)
+    # FR_30 no pide veterinario: la recepción asigna veterinario y consultorio al confirmar
+    # (FR_32, FR_36), así que la solicitud pendiente queda con ambos vacíos.
+    assert body["veterinarian"] is None
+    assert body["veterinarian_name"] is None
+    assert body["room"] is None
     assert body["service_type"] == ServiceType.GENERAL_CONSULTATION
     assert parse_datetime(body["scheduled_start"]) == at(day, 10, 0)
     # la duración de la franja se deriva del tipo de servicio
@@ -160,7 +164,7 @@ def test_solicitar_cita_queda_pendiente(owner_client, pet, vet, room):
     cita = Appointment.objects.get(pk=body["id"])
     assert cita.status == AppointmentStatus.PENDING
     assert cita.owner == pet.owner
-    assert cita.veterinarian == vet
+    assert cita.veterinarian is None
     assert cita.room is None
 
 
@@ -170,7 +174,7 @@ def test_la_duracion_de_la_cita_sale_del_tipo_de_servicio(owner_client, pet, vet
 
     response = owner_client.post(
         APPOINTMENTS,
-        payload(pet, vet, day, (8, 0), service_type=ServiceType.VACCINATION),
+        payload(pet, day, (8, 0), service_type=ServiceType.VACCINATION),
         format="json",
     )
     assert response.status_code == 201
@@ -193,7 +197,7 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
     add_schedule(vet, day, (8, 0), (12, 0))
 
     with TestCase.captureOnCommitCallbacks(execute=True):
-        response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+        response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
 
     # FR_31, BR_21: la recepción recibe la notificación de la nueva solicitud (tras el commit).
@@ -202,7 +206,7 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
     assert correo.to == [recepcionista.email]
     assert "cita pendiente" in correo.subject.lower()
     assert "Firulais" in correo.body
-    assert "Ana Ruiz" in correo.body
+    assert "por asignar" in correo.body  # el veterinario lo asigna la recepción (FR_32)
 
 
 class _BackendQueFalla(BaseEmailBackend):
@@ -225,7 +229,7 @@ def test_un_fallo_del_correo_no_deshace_la_solicitud(settings, owner_client, pet
     add_schedule(vet, day, (8, 0), (12, 0))
 
     with TestCase.captureOnCommitCallbacks(execute=True):
-        response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+        response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
     assert Appointment.objects.filter(status=AppointmentStatus.PENDING).count() == 1
 
@@ -233,7 +237,7 @@ def test_un_fallo_del_correo_no_deshace_la_solicitud(settings, owner_client, pet
 def test_sin_recepcionistas_la_solicitud_igual_se_registra(owner_client, pet, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
-    response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
     assert Appointment.objects.filter(status=AppointmentStatus.PENDING).count() == 1
 
@@ -256,7 +260,7 @@ def test_la_mascota_debe_ser_del_propietario(owner_client, vet, room):
     add_schedule(vet, day, (8, 0), (12, 0))
 
     response = owner_client.post(
-        APPOINTMENTS, payload(mascota_ajena, vet, day, (10, 0)), format="json"
+        APPOINTMENTS, payload(mascota_ajena, day, (10, 0)), format="json"
     )
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
@@ -274,30 +278,25 @@ def test_la_cuenta_sin_ficha_de_propietario_no_solicita(vet, pet):
     client = login_client(user)
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
-    response = client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    response = client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
 
 
 @pytest.mark.parametrize(
     "escenario",
-    ["sin_horario", "ocupada", "fuera_de_rejilla", "pasada", "otro_vet_sin_horario"],
+    ["sin_horario", "ocupada", "fuera_de_rejilla", "pasada", "sin_consultorio"],
 )
 def test_la_franja_debe_ser_una_ofrecida(owner_client, pet, vet, room, escenario):
     day = next_weekday(0)
-    otro_vet = accounts.create_user(
-        email="otto.paz@vetcare.co",
-        password=PASSWORD,
-        first_name="Otto",
-        last_name="Paz",
-        roles=[RoleName.VETERINARIAN],
-    )
     if escenario == "sin_horario":
         start = at(day, 10, 0)
     elif escenario == "ocupada":
         add_schedule(vet, day, (8, 0), (12, 0))
+        # Otra mascota del mismo dueño ocupa la franja con Ana y el consultorio.
+        otra = Pet.objects.create(owner=pet.owner, species=pet.species, name="Luna")
         Appointment.objects.create(
-            pet=pet,
+            pet=otra,
             owner=pet.owner,
             veterinarian=vet,
             room=room,
@@ -312,15 +311,16 @@ def test_la_franja_debe_ser_una_ofrecida(owner_client, pet, vet, room, escenario
     elif escenario == "pasada":
         add_schedule(vet, day - timedelta(days=7), (8, 0), (12, 0))
         start = at(day - timedelta(days=7), 10, 0)
-    else:  # otro_vet_sin_horario
+    else:  # sin_consultorio: hay veterinario con horario pero el único consultorio no sirve
         add_schedule(vet, day, (8, 0), (12, 0))
+        room.status = RoomStatus.MAINTENANCE
+        room.save(update_fields=["status"])
         start = at(day, 10, 0)
-        vet = otro_vet  # Otto no tiene horario ese día
 
     antes = Appointment.objects.count()
     response = owner_client.post(
         APPOINTMENTS,
-        payload(pet, vet, start.date(), (start.hour, start.minute)),
+        payload(pet, start.date(), (start.hour, start.minute)),
         format="json",
     )
     assert response.status_code == 400
@@ -328,16 +328,92 @@ def test_la_franja_debe_ser_una_ofrecida(owner_client, pet, vet, room, escenario
     assert Appointment.objects.count() == antes
 
 
+def test_la_franja_se_acepta_si_la_ofrece_cualquier_veterinario(owner_client, pet, room):
+    # FR_30 no elige veterinario: basta con que algún veterinario ofrezca la franja.
+    otto = accounts.create_user(
+        email="otto.paz@vetcare.co",
+        password=PASSWORD,
+        first_name="Otto",
+        last_name="Paz",
+        roles=[RoleName.VETERINARIAN],
+    )
+    day = next_weekday(0)
+    add_schedule(otto, day, (8, 0), (12, 0))  # solo Otto tiene horario ese día
+
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
+    assert response.status_code == 201
+    assert response.json()["veterinarian"] is None  # la recepción lo asigna al confirmar
+
+
 def test_no_se_permite_doble_solicitud_de_la_misma_franja(owner_client, pet, vet, room):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
-    primera = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    primera = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert primera.status_code == 201
-    segunda = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    segunda = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert segunda.status_code == 400
     assert segunda.json()["code"] == "business_rule"
     assert Appointment.objects.count() == 1
+
+
+def test_la_misma_mascota_no_se_cita_dos_veces_en_horarios_solapados(
+    owner_client, pet, vet, room
+):
+    # Caso del auditor: la misma mascota pidiendo 10:00 con un veterinario y 10:00 con otro
+    # ya no es posible (FR_30 no pide veterinario), pero además ninguna mascota puede tener
+    # dos citas que se solapen, sin importar la duración de cada servicio.
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+
+    primera = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
+    assert primera.status_code == 201  # 10:00–10:30
+
+    # 10:15 con vacunación (15 min) solapa la cita pendiente 10:00–10:30.
+    solapada = owner_client.post(
+        APPOINTMENTS,
+        payload(pet, day, (10, 15), service_type=ServiceType.VACCINATION),
+        format="json",
+    )
+    assert solapada.status_code == 400
+    assert solapada.json()["code"] == "business_rule"
+    assert "ya tiene una cita" in solapada.json()["detail"]
+
+    # 10:30 no solapa (intervalos semiabiertos): sí se permite.
+    tercera = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 30)), format="json")
+    assert tercera.status_code == 201
+    assert Appointment.objects.count() == 2
+
+
+def test_la_cita_cancelada_no_bloquea_a_la_mascota(owner_client, pet, vet, room):
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    Appointment.objects.create(
+        pet=pet,
+        owner=pet.owner,
+        veterinarian=vet,
+        room=room,
+        service_type=ServiceType.GENERAL_CONSULTATION,
+        scheduled_start=at(day, 10, 0),
+        scheduled_end=at(day, 10, 30),
+        status=AppointmentStatus.CANCELLED,
+    )
+
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize("estado", [PetStatus.INACTIVE, PetStatus.DECEASED])
+def test_no_se_solicita_cita_para_mascota_no_activa(owner_client, pet, vet, room, estado):
+    pet.status = estado
+    pet.save(update_fields=["status"])
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    assert not Appointment.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -345,13 +421,12 @@ def test_no_se_permite_doble_solicitud_de_la_misma_franja(owner_client, pet, vet
     [
         ("service_type", "SPA"),
         ("pet", "no-es-uuid"),
-        ("veterinarian", "00000000-0000-0000-0000-000000000000"),
     ],
 )
 def test_campos_invalidos(owner_client, pet, vet, campo, valor):
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
-    data = payload(pet, vet, day, (10, 0))
+    data = payload(pet, day, (10, 0))
     data[campo] = valor
     response = owner_client.post(APPOINTMENTS, data, format="json")
     assert response.status_code == 400
@@ -373,7 +448,7 @@ def test_la_solicitud_pendiente_bloquea_la_franja_en_el_listado(owner_client, pe
     antes = get_slots(owner_client, day).json()
     assert at(day, 10, 0) in [parse_datetime(s["start"]) for s in antes["slots"]]
 
-    response = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    response = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert response.status_code == 201
 
     despues = get_slots(owner_client, day).json()
@@ -386,9 +461,10 @@ def test_la_solicitud_pendiente_bloquea_la_franja_en_el_listado(owner_client, pe
 def test_dos_solicitudes_distintos_vets_un_solo_consultorio(
     owner_client, owner_login, pet, vet, room
 ):
-    # Escenario del auditor: 1 consultorio, Ana y Otto libres a las 10:00. Un segundo propietario
-    # que pida la misma franja con el otro veterinario no cabe: la solicitud pendiente ya reservó
-    # el único consultorio (needs_room), así que se rechaza en vez de sobre-reservar.
+    # Escenario del auditor: 1 consultorio, Ana y Otto libres a las 10:00. Un segundo
+    # propietario que pida la misma franja no cabe: la solicitud pendiente ya reservó el
+    # único consultorio (needs_room) y un veterinario (needs_vet), así que se rechaza en vez
+    # de sobre-reservar.
     otto = accounts.create_user(
         email="otto.paz@vetcare.co",
         password=PASSWORD,
@@ -412,12 +488,12 @@ def test_dos_solicitudes_distintos_vets_un_solo_consultorio(
     add_schedule(vet, day, (8, 0), (12, 0))
     add_schedule(otto, day, (8, 0), (12, 0))
 
-    primera = owner_client.post(APPOINTMENTS, payload(pet, vet, day, (10, 0)), format="json")
+    primera = owner_client.post(APPOINTMENTS, payload(pet, day, (10, 0)), format="json")
     assert primera.status_code == 201
 
     otro_client = login_client(otro_login.user)
     segunda = otro_client.post(
-        APPOINTMENTS, payload(mascota_otro, otto, day, (10, 0)), format="json"
+        APPOINTMENTS, payload(mascota_otro, day, (10, 0)), format="json"
     )
     assert segunda.status_code == 400
     assert segunda.json()["code"] == "business_rule"

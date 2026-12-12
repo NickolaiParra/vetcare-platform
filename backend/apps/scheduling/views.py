@@ -201,9 +201,10 @@ def available_slots(request):
     create=extend_schema(
         summary="Solicitar una cita en línea",
         description=(
-            "El propietario solicita una cita eligiendo mascota, tipo de servicio, veterinario y "
-            "una franja de las ofrecidas en available-slots. La cita queda pendiente hasta que la "
-            "recepción la confirma y se le avisa por correo (FR_30, FR_31, BR_16, BR_21)."
+            "El propietario solicita una cita eligiendo mascota, tipo de servicio y una franja "
+            "de las ofrecidas en available-slots (FR_30, US_OWNER_01). La cita queda pendiente "
+            "hasta que la recepción la confirma, asignándole veterinario y consultorio (FR_32, "
+            "FR_36), y se le avisa por correo (FR_31, BR_16, BR_21)."
         ),
         request=AppointmentRequestSerializer,
         responses={201: AppointmentSerializer, 400: ErrorSerializer},
@@ -220,10 +221,9 @@ class AppointmentViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         data.is_valid(raise_exception=True)
         values = dict(data.validated_data)
         pet = values.pop("pet")
-        veterinarian = values.pop("veterinarian")
         try:
             appointment = services.request_appointment(
-                owner_user=request.user, pet=pet, veterinarian=veterinarian, **values
+                owner_user=request.user, pet=pet, **values
             )
         except BusinessRuleError as exc:
             raise _business_error(exc) from exc
