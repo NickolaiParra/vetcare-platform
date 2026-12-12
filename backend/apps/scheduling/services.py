@@ -1,11 +1,13 @@
 """Lógica de negocio del módulo Agenda y citas. Las vistas llaman a estas funciones."""
 
+import hashlib
+import logging
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from django.core.mail import send_mail
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from apps.accounts.models import RoleName, User
@@ -21,6 +23,8 @@ from .models import (
     VeterinarianSchedule,
     VeterinarianTimeOff,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def veterinarian_queryset():
@@ -423,12 +427,37 @@ def available_slots(
 # --- Solicitud de cita en línea (T25, FR_30, FR_31, BR_16, BR_21) ------------------------------
 
 
+def _agenda_lock_key(day: date) -> int:
+    """Clave determinista (bigint con signo) para el bloqueo advisory de un día de la agenda."""
+    digest = hashlib.sha256(f"vetcare-agenda-{day.isoformat()}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+def lock_agenda(day: date) -> None:
+    """Bloqueo advisory de transacción (``pg_advisory_xact_lock``) sobre el día de la agenda.
+
+    Serializa el cálculo de franjas y la escritura de citas de ese día entre todos los
+    veterinarios y consultorios — la capacidad de consultorios es compartida y las solicitudes
+    pendientes tienen consultorio NULL, así que el bloqueo por fila del veterinario no alcanza.
+    Hay que llamarlo dentro de una transacción: fuera de ``transaction.atomic`` falla con
+    ``RuntimeError`` en vez de liberar el bloqueo en silencio al terminar la sentencia. El
+    bloqueo se libera al hacer commit o rollback.
+    T25 (solicitud en línea) y T26 (confirmar, reprogramar, asignar) deben tomar el mismo
+    bloqueo para ese día."""
+    if not connection.in_atomic_block:
+        raise RuntimeError("lock_agenda debe llamarse dentro de transaction.atomic")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_agenda_lock_key(day)])
+
+
 def notify_reception_new_request(appointment: Appointment) -> None:
     """FR_31, BR_21: avisa por correo al equipo de recepción de la nueva solicitud pendiente.
 
     En desarrollo el correo se imprime en la consola (`docker compose logs api`); en producción
-    sale por el servicio de mensajería configurado.
-    """
+    sale por el servicio de mensajería configurado. Un fallo del envío no debe deshacer la cita:
+    se registra en el log (NFR_31) y se traga. Llamar con ``transaction.on_commit`` para que el
+    correo solo salga si la transacción se confirma y para no esperar al SMTP con el bloqueo
+    tomado."""
     recipients = list(
         User.objects.filter(roles__role_name=RoleName.RECEPTIONIST, is_active=True)
         .distinct()
@@ -437,21 +466,26 @@ def notify_reception_new_request(appointment: Appointment) -> None:
     if not recipients:
         return
     owner = appointment.owner
-    send_mail(
-        subject=f"Nueva solicitud de cita pendiente · {appointment.pet.name}",
-        message=(
-            "Hay una nueva solicitud de cita pendiente de confirmar:\n\n"
-            f"Propietario: {owner.first_name} {owner.last_name} (cédula {owner.national_id})\n"
-            f"Mascota: {appointment.pet.name}\n"
-            f"Servicio: {appointment.get_service_type_display()}\n"
-            f"Veterinario: {appointment.veterinarian.get_full_name()}\n"
-            f"Franja: {appointment.scheduled_start:%Y-%m-%d %H:%M} – "
-            f"{appointment.scheduled_end:%H:%M}\n"
-            f"Motivo: {appointment.initial_reason or '—'}\n"
-        ),
-        from_email=None,
-        recipient_list=recipients,
-    )
+    try:
+        send_mail(
+            subject=f"Nueva solicitud de cita pendiente · {appointment.pet.name}",
+            message=(
+                "Hay una nueva solicitud de cita pendiente de confirmar:\n\n"
+                f"Propietario: {owner.first_name} {owner.last_name} (cédula {owner.national_id})\n"
+                f"Mascota: {appointment.pet.name}\n"
+                f"Servicio: {appointment.get_service_type_display()}\n"
+                f"Veterinario: {appointment.veterinarian.get_full_name()}\n"
+                f"Franja: {appointment.scheduled_start:%Y-%m-%d %H:%M} – "
+                f"{appointment.scheduled_end:%H:%M}\n"
+                f"Motivo: {appointment.initial_reason or '—'}\n"
+            ),
+            from_email=None,
+            recipient_list=recipients,
+        )
+    except Exception:
+        logger.exception(
+            "No se pudo notificar a la recepción la solicitud de cita %s", appointment.pk
+        )
 
 
 @transaction.atomic
@@ -469,25 +503,25 @@ def request_appointment(
     confirmar (FR_36), así que aquí queda vacío.
 
     La franja ``(veterinarian, scheduled_start)`` debe ser una ofrecida por ``available_slots``
-    para ese tipo de servicio (BR_18, BR_19); el fin se deriva de la duración del servicio. El
-    veterinario se bloquea con ``select_for_update`` durante la comprobación y la inserción para
-    serializar solicitudes simultáneas; la restricción de exclusión de la base (BR_17) es la red
-    de seguridad y se traduce a un error de negocio."""
+    para ese tipo de servicio (BR_18, BR_19); el fin se deriva de la duración del servicio. Antes
+    de comprobarla se toma ``lock_agenda`` del día (bloqueo advisory por fecha), que cubre toda la
+    capacidad compartida del día y serializa solicitudes simultáneas; la restricción de exclusión
+    de la base (BR_17) es la red de seguridad y se traduce a un error de negocio."""
     owner = getattr(owner_user, "owner_profile", None)
     if owner is None:
         raise BusinessRuleError("Tu cuenta no tiene una ficha de propietario vinculada.")
     if pet.owner_id != owner.pk:
         raise BusinessRuleError("Esa mascota no está registrada a tu nombre.")
     scheduled_end = scheduled_start + slot_duration_for(service_type)
-    vet = User.objects.select_for_update().get(pk=veterinarian.pk)
-    if not is_slot_available(vet, scheduled_start, scheduled_end):
+    lock_agenda(timezone.localtime(scheduled_start).date())
+    if not is_slot_available(veterinarian, scheduled_start, scheduled_end):
         raise BusinessRuleError("Esa franja ya no está disponible; elige otra.")
     try:
         with transaction.atomic():
             appointment = Appointment.objects.create(
                 pet=pet,
                 owner=owner,
-                veterinarian=vet,
+                veterinarian=veterinarian,
                 room=None,
                 service_type=service_type,
                 scheduled_start=scheduled_start,
@@ -497,5 +531,6 @@ def request_appointment(
             )
     except IntegrityError as exc:
         raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
-    notify_reception_new_request(appointment)  # FR_31, BR_21
+    # La notificación sale solo si la transacción se confirma, y sin bloquear la escritura.
+    transaction.on_commit(lambda: notify_reception_new_request(appointment))  # FR_31, BR_21
     return appointment
