@@ -193,6 +193,13 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
         last_name="Cionista",
         roles=[RoleName.RECEPTIONIST],
     )
+    segunda_recepcionista = accounts.create_user(
+        email="recep2@vetcare.co",
+        password=PASSWORD,
+        first_name="Otra",
+        last_name="Recepcionista",
+        roles=[RoleName.RECEPTIONIST],
+    )
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
 
@@ -201,11 +208,19 @@ def test_la_solicitud_avisa_a_la_recepcion_por_correo(
     assert response.status_code == 201
 
     # FR_31, BR_21: la recepción recibe la notificación de la nueva solicitud (tras el commit).
+    # Privacidad: un solo mensaje con las recepcionistas en bcc (nadie ve las demás
+    # direcciones) y sin la cédula del propietario en el cuerpo.
     assert len(mailoutbox) == 1
     correo = mailoutbox[0]
-    assert correo.to == [recepcionista.email]
+    assert sorted(correo.bcc) == sorted([recepcionista.email, segunda_recepcionista.email])
+    assert recepcionista.email not in correo.to
+    assert segunda_recepcionista.email not in correo.to
+    assert correo.cc == []
     assert "cita pendiente" in correo.subject.lower()
     assert "Firulais" in correo.body
+    assert "Laura Gómez" in correo.body
+    assert "1020304050" not in correo.body  # la cédula no sale en el correo
+    assert "cédula" not in correo.body.lower()
     assert "por asignar" in correo.body  # el veterinario lo asigna la recepción (FR_32)
 
 

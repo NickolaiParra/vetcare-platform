@@ -6,7 +6,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from django.core.mail import send_mail
+from django.conf import settings
+from django.core.mail import EmailMessage
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
@@ -453,6 +454,10 @@ def lock_agenda(day: date) -> None:
 def notify_reception_new_request(appointment: Appointment) -> None:
     """FR_31, BR_21: avisa por correo al equipo de recepción de la nueva solicitud pendiente.
 
+    Privacidad (Ley 1581 de 2012): el cuerpo solo trae lo que la recepción necesita para
+    clasificar la solicitud — sin la cédula del propietario — y los destinatarios van en bcc,
+    así que ninguno ve las direcciones de los demás.
+
     En desarrollo el correo se imprime en la consola (`docker compose logs api`); en producción
     sale por el servicio de mensajería configurado. Un fallo del envío no debe deshacer la cita:
     se registra en el log (NFR_31) y se traga. Llamar con ``transaction.on_commit`` para que el
@@ -467,11 +472,11 @@ def notify_reception_new_request(appointment: Appointment) -> None:
         return
     owner = appointment.owner
     try:
-        send_mail(
+        EmailMessage(
             subject=f"Nueva solicitud de cita pendiente · {appointment.pet.name}",
-            message=(
+            body=(
                 "Hay una nueva solicitud de cita pendiente de confirmar:\n\n"
-                f"Propietario: {owner.first_name} {owner.last_name} (cédula {owner.national_id})\n"
+                f"Propietario: {owner.first_name} {owner.last_name}\n"
                 f"Mascota: {appointment.pet.name}\n"
                 f"Servicio: {appointment.get_service_type_display()}\n"
                 f"Veterinario: por asignar por la recepción (FR_32)\n"
@@ -480,8 +485,10 @@ def notify_reception_new_request(appointment: Appointment) -> None:
                 f"Motivo: {appointment.initial_reason or '—'}\n"
             ),
             from_email=None,
-            recipient_list=recipients,
-        )
+            # Un solo mensaje con los destinatarios en bcc: nadie expone su dirección.
+            to=[settings.DEFAULT_FROM_EMAIL],
+            bcc=recipients,
+        ).send()
     except Exception:
         logger.exception(
             "No se pudo notificar a la recepción la solicitud de cita %s", appointment.pk
