@@ -1,12 +1,15 @@
 """Serializers (DTO de entrada y salida) del módulo Agenda y citas."""
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
+from apps.clients.models import Pet
 
 from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
 
 APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
+PET_ERROR = {"does_not_exist": "No hay ninguna mascota con ese id."}
 
 
 def veterinarian_queryset():
@@ -126,3 +129,55 @@ class AvailableSlotsSerializer(serializers.Serializer):
     service_type = serializers.ChoiceField(choices=ServiceType.choices)
     slot_duration_minutes = serializers.IntegerField()
     slots = AvailableSlotSerializer(many=True)
+
+
+class AppointmentRequestSerializer(serializers.Serializer):
+    """Solicitud de cita en línea del propietario (FR_30, US_OWNER_01): mascota, tipo de
+    servicio y franja de las ofrecidas, más el motivo. FR_30 no pide veterinario: la recepción
+    asigna veterinario y consultorio al confirmar (FR_32, FR_36). El tipo de servicio define la
+    duración de la franja."""
+
+    pet = serializers.PrimaryKeyRelatedField(queryset=Pet.objects.all(), error_messages=PET_ERROR)
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
+    scheduled_start = serializers.DateTimeField()
+    initial_reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Las opciones de mascota son solo las del propietario de la cuenta: un id ajeno o
+        # inexistente da el mismo error de validación y no revela qué mascotas existen.
+        request = self.context.get("request")
+        owner = getattr(request.user, "owner_profile", None) if request is not None else None
+        if owner is not None:
+            self.fields["pet"].queryset = Pet.objects.filter(owner=owner)
+
+
+class AppointmentSerializer(serializers.ModelSerializer):
+    """Cita: una solicitud pendiente (BR_16) o una cita confirmada por la recepción."""
+
+    pet_name = serializers.CharField(source="pet.name", read_only=True)
+    # Puede ser None: la solicitud pendiente todavía no tiene veterinario (FR_32).
+    veterinarian_name = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_veterinarian_name(self, obj):
+        return obj.veterinarian.get_full_name() if obj.veterinarian else None
+
+    class Meta:
+        model = Appointment
+        fields = [
+            "id",
+            "pet",
+            "pet_name",
+            "owner",
+            "veterinarian",
+            "veterinarian_name",
+            "room",
+            "service_type",
+            "scheduled_start",
+            "scheduled_end",
+            "status",
+            "initial_reason",
+            "created_at",
+        ]
+        read_only_fields = fields
