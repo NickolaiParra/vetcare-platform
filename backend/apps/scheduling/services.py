@@ -565,9 +565,26 @@ def appointment_queryset():
     )
 
 
-def _locked_appointment(appointment_id) -> Appointment:
-    """La cita con bloqueo de fila (``select_for_update``). Llamar dentro de ``lock_agenda``."""
-    return Appointment.objects.select_for_update().get(pk=appointment_id)
+def _lock_appointment(appointment_id, extra_days=()) -> Appointment:
+    """Bloquea la fila de la cita (``select_for_update``) junto con ``lock_agenda`` del día (o
+    días) que ocupa, tomados en orden de fecha para no interbloquearse.
+
+    El día se lee sin bloqueo para saber qué bloquear; si la cita cambió de día entre esa
+    lectura y el bloqueo de fila (otro recepcionista la reprogramó y confirmó), se rechaza
+    pidiendo reintentar: volver a tomar los bloqueos de día dentro de la misma transacción los
+    tomaría en otro orden y podría producir interbloqueo (deadlock)."""
+    day = timezone.localtime(
+        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
+    ).date()
+    locked_days = {day, *extra_days}
+    for locked_day in sorted(locked_days):
+        lock_agenda(locked_day)
+    appointment = Appointment.objects.select_for_update().get(pk=appointment_id)
+    if timezone.localtime(appointment.scheduled_start).date() not in locked_days:
+        raise BusinessRuleError(
+            "La cita cambió de franja mientras la gestionabas; inténtalo de nuevo."
+        )
+    return appointment
 
 
 def _check_pet_free(appointment: Appointment, start: datetime, end: datetime) -> None:
@@ -592,14 +609,10 @@ def confirm_appointment(*, appointment_id, veterinarian: User, room: Room) -> Ap
     para el tipo de servicio de la cita, con la propia cita excluida del cálculo
     (``exclude_appointment``) para que no se bloquee a sí misma, y el consultorio debe
     estar libre durante toda la franja (``free_rooms``: sin citas y no en mantenimiento).
-    Se toma ``lock_agenda`` del día y ``select_for_update`` de la fila; la restricción de
-    exclusión de la base (BR_17) es la red de seguridad."""
+    Se toman ``lock_agenda`` del día y ``select_for_update`` de la fila (``_lock_appointment``);
+    la restricción de exclusión de la base (BR_17) es la red de seguridad."""
     _check_veterinarian(veterinarian)
-    day = timezone.localtime(
-        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
-    ).date()
-    lock_agenda(day)
-    appointment = _locked_appointment(appointment_id)
+    appointment = _lock_appointment(appointment_id)
     if appointment.status != AppointmentStatus.PENDING:
         raise BusinessRuleError("Solo se pueden confirmar solicitudes pendientes.")
     start, end = appointment.scheduled_start, appointment.scheduled_end
@@ -627,16 +640,11 @@ def reschedule_appointment(*, appointment_id, scheduled_start: datetime) -> Appo
 
     La nueva franja debe estar ofrecida (``is_slot_available`` con ``exclude_appointment`` si
     ya tiene veterinario; cualquier veterinario si todavía no tiene) y, si la cita ya tiene
-    consultorio, este debe estar libre en la nueva franja. Se toman ``lock_agenda`` de los
-    días afectado y nuevo (en orden de fecha, para no interbloquearse) y ``select_for_update``
-    de la fila; la restricción de exclusión (BR_17) es la red de seguridad."""
-    old_day = timezone.localtime(
-        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
-    ).date()
+    consultorio, este debe estar libre en la nueva franja. Se toman ``lock_agenda`` del día
+    actual y del nuevo (en orden de fecha) y ``select_for_update`` de la fila
+    (``_lock_appointment``); la restricción de exclusión (BR_17) es la red de seguridad."""
     new_day = timezone.localtime(scheduled_start).date()
-    for day in sorted({old_day, new_day}):
-        lock_agenda(day)
-    appointment = _locked_appointment(appointment_id)
+    appointment = _lock_appointment(appointment_id, extra_days={new_day})
     if appointment.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
         raise BusinessRuleError("Solo se pueden reprogramar citas pendientes o confirmadas.")
     new_end = scheduled_start + slot_duration_for(appointment.service_type)
@@ -675,11 +683,7 @@ def cancel_appointment(*, appointment_id) -> Appointment:
     """FR_34, BR_20: la recepción cancela una cita pendiente o confirmada; la franja queda
     libre en el listado de franjas disponibles (las canceladas no cuentan). Una cita ya
     cancelada, completada o con inasistencia no se puede cancelar de nuevo."""
-    day = timezone.localtime(
-        Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
-    ).date()
-    lock_agenda(day)
-    appointment = _locked_appointment(appointment_id)
+    appointment = _lock_appointment(appointment_id)
     if appointment.status == AppointmentStatus.CANCELLED:
         raise BusinessRuleError("Esa cita ya está cancelada.")
     if appointment.status in (AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW):

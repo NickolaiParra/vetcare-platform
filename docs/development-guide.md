@@ -270,6 +270,24 @@ Rules:
 - To serialize concurrent requests, `services.lock_agenda(day)` is taken before checking the pet and the slot and inserting: a transaction advisory lock keyed by the day's local date that covers the whole calculation (all vets and the shared room capacity) and is released at commit. The exclusion constraint (BR_17) remains the backstop, translated to `400 business_rule`.
 - On creation the reception team is notified by e-mail (FR_31, BR_21; console backend in development, see `docker compose logs api`). The body carries only what reception needs for triage — it does **not** include the owner's national ID — and the message is sent once with the receptionists in `bcc`, so their addresses are not exposed to each other (Law 1581 of 2012). The mail is sent with `transaction.on_commit` — only if the transaction commits, and without holding the agenda lock while waiting on SMTP — and a delivery failure is logged (NFR_31) but never fails the request. The pending request already reserves capacity in `available-slots` (the T24 rule), so the slot disappears from the listing for others.
 
+### Reception appointment management
+
+`GET /api/scheduling/appointments/` and the actions `POST /api/scheduling/appointments/<id>/confirm/`, `.../reschedule/` and `.../cancel/` let the Receptionist manage the requests (FR_32–FR_34, US_RECEPTIONIST_02). These actions are Receptionist-only; the Owner's `create` from T25 is unchanged, and T43 will add the owner's own actions to the same route (per-action permissions, denied by default).
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `GET /api/scheduling/appointments/` | Receptionist | | Paginated list, soonest first. Filter `?status=PENDING` for the requests to confirm |
+| `GET /api/scheduling/appointments/<id>/` | Receptionist | | `200`, `404` if it does not exist |
+| `POST /api/scheduling/appointments/<id>/confirm/` | Receptionist | `{"veterinarian", "room"}` | `200` with the appointment now `CONFIRMED` (FR_32). `400 code: "business_rule"` if it is not `PENDING`, the slot is not offered for that veterinarian, the room is not free for the whole slot, or the pet has another overlapping appointment |
+| `POST /api/scheduling/appointments/<id>/reschedule/` | Receptionist | `{"scheduled_start"}` | `200`; the end is recomputed from the service type and the status is kept. Same slot/room checks, excluding the appointment itself (FR_33) |
+| `POST /api/scheduling/appointments/<id>/cancel/` | Receptionist | | `200` with `CANCELLED` (FR_34); `400` if it is already cancelled or was completed/no-show |
+
+Rules:
+
+- Confirm assigns the veterinarian and the room (FR_32, FR_36, US_RECEPTIONIST_02): both are required, the veterinarian must be active, `(veterinarian, scheduled_start)` must be a slot offered by `available-slots` for the appointment's service type — checked with `services.is_slot_available(vet, start, end, exclude_appointment=appointment)` so the appointment being confirmed does not block itself — and the room must be in `services.free_rooms(start, end)` (not in maintenance, no overlapping appointment) (BR_17).
+- Every mutation runs in a transaction that takes `services.lock_agenda(day)` for the affected day(s) — in date order when a reschedule crosses days, to avoid deadlocks — plus `select_for_update` on the appointment row, through the shared helper `services._lock_appointment(appointment_id, extra_days=())`. The helper reads the day without a lock only to know which day locks to take; after locking the row it verifies the appointment still falls on a locked day, and if another receptionist moved it meanwhile it raises `400 business_rule` ("inténtalo de nuevo") instead of relocking in a different order (which could deadlock). The database exclusion constraints (BR_17) remain the backstop, also translated to `400 business_rule`. The same lock contract as T25 applies: `lock_agenda` raises `RuntimeError` outside `transaction.atomic`.
+- BR_20: `available-slots` is computed live from the current appointments, so confirming, rescheduling or cancelling updates the offered slots immediately — cancelled appointments free their slot. `test_reception_appointments.py` pins this by checking the listing before and after each action.
+
 ## Hospitalization
 
 The veterinarian admits a patient to a free cage with an initial status and discharges it when ready; the occupancy map always shows which cages are free and the status of each patient (US_VET_05, FR_42–FR_47).

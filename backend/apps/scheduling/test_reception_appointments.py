@@ -469,3 +469,29 @@ def test_cancelar_rechaza_cita_realizada(recep_client, pet, vet, room):
     response = recep_client.post(f"{APPOINTMENTS}{cita.pk}/cancel/", {}, format="json")
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
+
+
+# --- Bloqueo de la cita (select_for_update + lock_agenda del día) -------------------------------
+
+
+def test_la_cita_cambio_de_dia_entre_la_lectura_y_el_bloqueo_se_rechaza(pet, monkeypatch):
+    # Simula la carrera: otro recepcionista reprogramó la cita a otro día y confirmó entre la
+    # lectura del día (sin bloqueo) y el bloqueo de fila. No se puede recalcular con el bloqueo
+    # tomado: se rechaza pidiendo reintentar (evita tomarlo en otro orden y deadlock).
+    from apps.accounts.services import BusinessRuleError
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    cita = make_appointment(pet, day, (10, 0))
+    real_lock_agenda = services.lock_agenda
+
+    def lock_agenda_y_mueve(d):
+        real_lock_agenda(d)
+        otro_dia = d + timedelta(days=7)
+        Appointment.objects.filter(pk=cita.pk).update(
+            scheduled_start=at(otro_dia, 10, 0), scheduled_end=at(otro_dia, 10, 30)
+        )
+
+    monkeypatch.setattr(services, "lock_agenda", lock_agenda_y_mueve)
+    with pytest.raises(BusinessRuleError, match="inténtalo de nuevo"):
+        services.cancel_appointment(appointment_id=cita.pk)
