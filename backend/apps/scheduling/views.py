@@ -3,24 +3,61 @@
 Solo validan la entrada, llaman a services y responden.
 """
 
+from datetime import timedelta
+
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, viewsets
-from rest_framework.exceptions import ValidationError
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
-from apps.accounts.permissions import HasRole
+from apps.accounts.permissions import HasRole, has_any_role
+from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
 from . import services
-from .serializers import VeterinarianScheduleSerializer, VeterinarianTimeOffSerializer
+from .models import ServiceType
+from .serializers import (
+    AvailableSlotsQuerySerializer,
+    AvailableSlotsSerializer,
+    VeterinarianScheduleSerializer,
+    VeterinarianTimeOffSerializer,
+)
 
 # El administrador define los horarios y las ausencias de cada veterinario (FR_37, US_ADMIN_03).
 ADMIN_ONLY = [HasRole(RoleName.ADMINISTRATOR)]
+
+# El propietario y la recepción ven las franjas disponibles para citar (FR_38).
+SLOT_ROLES = (RoleName.OWNER, RoleName.RECEPTIONIST)
 
 VETERINARIAN_FILTER = OpenApiParameter(
     "veterinarian",
     str,
     description="Filtra por el id del veterinario.",
+)
+
+DATE_FILTER = OpenApiParameter(
+    "date",
+    OpenApiTypes.DATE,
+    required=True,
+    description="Día consultado, en formato AAAA-MM-DD.",
+)
+
+SERVICE_TYPE_FILTER = OpenApiParameter(
+    "service_type",
+    str,
+    required=True,
+    enum=[choice[0] for choice in ServiceType.choices],
+    description="Tipo de servicio de la cita (FR_30); el servidor deriva la duración de la franja.",
+)
+
+EXCLUDE_APPOINTMENT_FILTER = OpenApiParameter(
+    "exclude_appointment",
+    OpenApiTypes.UUID,
+    description="Id de la cita que se aparta del cálculo para no bloquearse a sí misma "
+    "(solo recepción; FR_32, FR_36, FR_40).",
 )
 
 
@@ -114,3 +151,42 @@ class VeterinarianTimeOffViewSet(
 
     def perform_destroy(self, instance):
         services.delete_time_off(instance)
+
+
+@extend_schema(
+    summary="Franjas disponibles para citas en un día",
+    description=(
+        "Franjas libres de cada veterinario en la fecha indicada: dentro de su horario semanal, "
+        "fuera de sus ausencias, sin citas superpuestas y con al menos un consultorio disponible "
+        "(FR_38, BR_18)."
+    ),
+    parameters=[DATE_FILTER, VETERINARIAN_FILTER, SERVICE_TYPE_FILTER, EXCLUDE_APPOINTMENT_FILTER],
+    responses={200: AvailableSlotsSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
+)
+@api_view(["GET"])
+@permission_classes([HasRole(*SLOT_ROLES)])
+def available_slots(request):
+    """Franjas disponibles para citas (FR_38, BR_18). Propietario o recepción."""
+    query = AvailableSlotsQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    validated = query.validated_data
+    service_type = validated["service_type"]
+    exclude_appointment = validated.get("exclude_appointment")
+    if exclude_appointment is not None and not has_any_role(request, [RoleName.RECEPTIONIST]):
+        raise PermissionDenied("Solo la recepción puede apartar una cita del cálculo.")
+    slot_duration = services.slot_duration_for(service_type)
+    slots = services.available_slots(
+        day=validated["date"],
+        veterinarian=validated.get("veterinarian"),
+        slot_duration=slot_duration,
+        exclude_appointment=exclude_appointment,
+    )
+    payload = {
+        "date": validated["date"],
+        "service_type": service_type,
+        "slot_duration_minutes": int(slot_duration / timedelta(minutes=1)),
+        "slots": slots,
+    }
+    # Solo la recepción ve los consultorios libres de cada franja (FR_36).
+    show_rooms = has_any_role(request, [RoleName.RECEPTIONIST])
+    return Response(AvailableSlotsSerializer(payload, context={"show_rooms": show_rooms}).data)

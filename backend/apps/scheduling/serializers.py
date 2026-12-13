@@ -4,7 +4,9 @@ from rest_framework import serializers
 
 from apps.accounts.models import RoleName, User
 
-from .models import VeterinarianSchedule, VeterinarianTimeOff
+from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
+
+APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
 
 
 def veterinarian_queryset():
@@ -68,3 +70,59 @@ class VeterinarianTimeOffSerializer(serializers.ModelSerializer):
                 {"end_at": "El fin de la ausencia debe ser posterior al inicio."}
             )
         return attrs
+
+
+class AvailableSlotsQuerySerializer(serializers.Serializer):
+    """Parámetros de consulta de las franjas disponibles (FR_38)."""
+
+    date = serializers.DateField()
+    veterinarian = serializers.PrimaryKeyRelatedField(
+        # Solo veterinarios activos: un inactivo no puede tener franjas que ofrecer.
+        queryset=veterinarian_queryset().filter(is_active=True),
+        required=False,
+        error_messages=VETERINARIAN_ERROR,
+    )
+    # Tipo de servicio de la cita (FR_30), obligatorio: los inicios de la rejilla dependen de
+    # la duración, que el servidor deriva del tipo de servicio. El cliente no inventa duraciones.
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
+    # Cita que se aparta del cálculo (p. ej. la que la recepción confirma o reprograma, FR_32,
+    # FR_36, FR_40). Solo la recepción puede usarlo: la vista lo verifica por rol.
+    exclude_appointment = serializers.PrimaryKeyRelatedField(
+        queryset=Appointment.objects.all(),
+        required=False,
+        error_messages=APPOINTMENT_ERROR,
+    )
+
+
+class SlotRoomSerializer(serializers.Serializer):
+    """Consultorio disponible durante toda la franja. Solo lo ve la recepción (FR_36)."""
+
+    id = serializers.IntegerField()
+    room_number_name = serializers.CharField()
+
+
+class AvailableSlotSerializer(serializers.Serializer):
+    """Franja libre ofrecida para una cita (FR_38, BR_18)."""
+
+    veterinarian = serializers.UUIDField(source="veterinarian.pk")
+    veterinarian_name = serializers.CharField(source="veterinarian.get_full_name")
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    rooms = SlotRoomSerializer(many=True, required=False)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # El propietario solo ve que la franja está disponible; los consultorios los asigna la
+        # recepción (FR_36), así que solo la recepción recibe la lista.
+        if not self.context.get("show_rooms", False):
+            data.pop("rooms", None)
+        return data
+
+
+class AvailableSlotsSerializer(serializers.Serializer):
+    """Respuesta de franjas disponibles de un día."""
+
+    date = serializers.DateField()
+    service_type = serializers.ChoiceField(choices=ServiceType.choices)
+    slot_duration_minutes = serializers.IntegerField()
+    slots = AvailableSlotSerializer(many=True)
