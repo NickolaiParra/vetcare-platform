@@ -145,6 +145,7 @@ def test_los_demas_roles_no_gestionan_citas(role, pet, recep_client):
     assert client.get(APPOINTMENTS).status_code == 403
     assert client.post(f"{APPOINTMENTS}{cita.pk}/confirm/", {}, format="json").status_code == 403
     assert client.post(f"{APPOINTMENTS}{cita.pk}/reschedule/", {}, format="json").status_code == 403
+    assert client.post(f"{APPOINTMENTS}{cita.pk}/assign/", {}, format="json").status_code == 403
     assert client.post(f"{APPOINTMENTS}{cita.pk}/cancel/", {}, format="json").status_code == 403
 
 
@@ -427,6 +428,431 @@ def test_reprogramar_rechaza_citas_canceladas_o_realizadas(recep_client, pet, ve
     )
     assert response.status_code == 400
     assert response.json()["code"] == "business_rule"
+
+
+# --- Asignar / reasignar veterinario y consultorio (FR_36, BR_17) --------------------------------
+
+
+@pytest.fixture
+def room2():
+    return Room.objects.create(room_number_name="Consultorio 2", location="Segundo piso")
+
+
+def make_otto():
+    otto = accounts.create_user(
+        email="otto.paz@vetcare.co", password=PASSWORD, first_name="Otto", last_name="Paz",
+        roles=[RoleName.VETERINARIAN],
+    )
+    return otto
+
+
+def test_asignar_reasigna_consultorio_sin_cambiar_la_franja(recep_client, pet, vet, room, room2):
+    # Caso: el consultorio asignado entra en mantenimiento; se reasigna otro sin mover la cita.
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+    room.status = RoomStatus.MAINTENANCE
+    room.save(update_fields=["status"])
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"room": room2.id}, format="json"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["room"] == room2.id
+    assert body["veterinarian"] == str(vet.id)  # el veterinario se conserva
+    assert parse_datetime(body["scheduled_start"]) == at(day, 10, 0)  # la franja no cambia
+    assert body["status"] == AppointmentStatus.CONFIRMED
+
+
+def test_asignar_reasigna_veterinario(recep_client, pet, vet, room):
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"veterinarian": str(otto.id)}, format="json"
+    )
+    assert response.status_code == 200
+    assert response.json()["veterinarian"] == str(otto.id)
+    assert response.json()["room"] == room.id
+
+
+def test_asignar_rechaza_veterinario_ocupado(recep_client, pet, vet, room):
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    make_appointment(otra_mascota, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                     veterinarian=otto, room=room)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=Room.objects.create(
+                                room_number_name="Consultorio 2"))
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"veterinarian": str(otto.id)}, format="json"
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+
+
+def test_asignar_rechaza_si_no_se_envia_nada(recep_client, pet, vet, room):
+    day = next_weekday(0)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+    response = recep_client.post(f"{APPOINTMENTS}{cita.pk}/assign/", {}, format="json")
+    assert response.status_code == 400  # validación del serializer
+
+
+def test_asignar_rechaza_cita_cancelada(recep_client, pet, vet, room, room2):
+    day = next_weekday(0)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CANCELLED,
+                            veterinarian=vet, room=room)
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"room": room2.id}, format="json"
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+
+
+def test_asignar_solo_consultorio_no_revalida_la_franja_del_veterinario(
+    recep_client, pet, vet, room, room2
+):
+    # El horario del veterinario se editó después de confirmar (el bloque empieza a las 8:15:
+    # las 10:00 ya no están en su rejilla), pero cambiar solo el consultorio no revalida al
+    # veterinario: la franja sigue siendo suya y el consultorio que ya tenía, suyo.
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+    schedule = VeterinarianSchedule.objects.get(veterinarian=vet, day_of_week=day.weekday())
+    schedule.start_time = time(8, 15)
+    schedule.save(update_fields=["start_time"])
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"room": room2.id}, format="json"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["room"] == room2.id
+    assert body["veterinarian"] == str(vet.id)
+    assert parse_datetime(body["scheduled_start"]) == at(day, 10, 0)
+
+
+def test_asignar_veterinario_cuya_rejilla_no_alinea_la_franja_se_rechaza(
+    recep_client, pet, vet, room
+):
+    # Limitación deliberada: al cambiar de veterinario la franja debe caer en su rejilla fija;
+    # un bloque que empieza a las 8:15 no ofrece las 10:00 con franjas de 30 min.
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 15), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"veterinarian": str(otto.id)}, format="json"
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    cita.refresh_from_db()
+    assert cita.veterinarian_id == vet.id
+
+
+def test_asignar_solo_veterinario_en_pendiente_la_deja_pendiente_y_reserva_el_consultorio(
+    recep_client, pet, vet, room, room2
+):
+    # Asignar solo el veterinario a una solicitud pendiente es un estado intermedio previsto:
+    # queda PENDING con veterinario y sin consultorio, available_slots le reserva solo el
+    # consultorio que le falta y confirm después asigna ambos y pasa a CONFIRMED.
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0))  # PENDING, sin veterinario ni consultorio
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"veterinarian": str(vet.id)}, format="json"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == AppointmentStatus.PENDING
+    assert body["veterinarian"] == str(vet.id)
+    assert body["room"] is None
+
+    # El veterinario asignado ya cuenta como ocupado en esa franja...
+    assert not services.is_slot_available(vet, at(day, 10, 0), at(day, 10, 30))
+    # ...pero la solicitud sigue reservando solo un consultorio: con dos consultorios la franja
+    # sigue ofreciéndose para el otro veterinario.
+    assert services.is_slot_available(otto, at(day, 10, 0), at(day, 10, 30))
+
+    # Confirm después le asigna el consultorio y confirma la cita.
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/confirm/",
+        {"veterinarian": str(vet.id), "room": room.id},
+        format="json",
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == AppointmentStatus.CONFIRMED
+    assert response.json()["room"] == room.id
+
+
+# --- Componer reprogramar y asignar (FR_33 + FR_36 en dos llamadas) -------------------------------
+
+
+def test_reprogramar_y_luego_reasignar_el_consultorio(recep_client, pet, vet, room, room2):
+    # A las 11:00 el consultorio 1 está ocupado por otra cita: reprogramar solo falla. Hay que
+    # reasignar el consultorio (assign) y luego reprogramar (reschedule), en dos llamadas.
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    # A las 11:00 el consultorio 1 está ocupado por otra cita (con Otto).
+    make_appointment(otra_mascota, day, (11, 0), status=AppointmentStatus.CONFIRMED,
+                     veterinarian=otto, room=room)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    # Sin cambiar de consultorio no cabe a las 11:00.
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/reschedule/", {"scheduled_start": at(day, 11, 0).isoformat()},
+        format="json",
+    )
+    assert response.status_code == 400
+
+    # Reasignar el consultorio sin tocar la franja (assign) y luego reprogramar sí.
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"room": room2.id}, format="json"
+    )
+    assert response.status_code == 200
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/reschedule/", {"scheduled_start": at(day, 11, 0).isoformat()},
+        format="json",
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert parse_datetime(body["scheduled_start"]) == at(day, 11, 0)
+    assert body["room"] == room2.id
+    assert body["veterinarian"] == str(vet.id)
+
+
+def test_reasignar_el_veterinario_y_luego_reprogramar(recep_client, pet, vet, room):
+    # Cambiar el veterinario (assign) y mover la franja (reschedule) son dos llamadas: la
+    # reasignación valida la franja actual para el veterinario nuevo y la reprogramación, la
+    # nueva franja para el veterinario resultante.
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/assign/", {"veterinarian": str(otto.id)}, format="json"
+    )
+    assert response.status_code == 200
+    assert response.json()["veterinarian"] == str(otto.id)
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/reschedule/", {"scheduled_start": at(day, 11, 0).isoformat()},
+        format="json",
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert parse_datetime(body["scheduled_start"]) == at(day, 11, 0)
+    assert body["veterinarian"] == str(otto.id)
+
+
+def test_reprogramar_exige_la_nueva_franja(recep_client, pet, vet, room, room2):
+    # reschedule solo cambia la franja (FR_33): sin scheduled_start es un 400 de validación.
+    # Reasignar veterinario o consultorio sin cambiar la franja es el endpoint assign (FR_36).
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+    for body in ({}, {"room": room2.id}):
+        response = recep_client.post(f"{APPOINTMENTS}{cita.pk}/reschedule/", body, format="json")
+        assert response.status_code == 400
+    cita.refresh_from_db()
+    assert cita.scheduled_start == at(day, 10, 0)
+    assert cita.room_id == room.id
+
+
+def test_reprogramar_rechaza_solo_por_el_consultorio(recep_client, pet, vet, room, room2):
+    # A las 11:00 Ana está libre pero el consultorio 1 está ocupado por otra cita: debe fallar
+    # la rama del consultorio (_validate_room), no la del veterinario.
+    day = next_weekday(0)
+    otto = make_otto()
+    add_schedule(vet, day, (8, 0), (12, 0))
+    add_schedule(otto, day, (8, 0), (12, 0))
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    make_appointment(otra_mascota, day, (11, 0), status=AppointmentStatus.CONFIRMED,
+                     veterinarian=otto, room=room)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/reschedule/", {"scheduled_start": at(day, 11, 0).isoformat()},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    assert "consultorio" in response.json()["detail"]
+    cita.refresh_from_db()
+    assert cita.scheduled_start == at(day, 10, 0)  # no cambió
+
+
+def test_reprogramar_a_otro_dia_toma_los_bloqueos_en_orden_de_fecha(
+    recep_client, pet, vet, room, monkeypatch
+):
+    # Reprogramar a un día anterior: los bloqueos de día deben tomarse en orden de fecha
+    # (lunes antes que miércoles), no en el orden en que se leyeron.
+    from apps.scheduling import services
+
+    lunes = next_weekday(0)
+    miercoles = lunes + timedelta(days=2)
+    add_schedule(vet, miercoles, (8, 0), (12, 0))
+    add_schedule(vet, lunes, (8, 0), (12, 0))
+    cita = make_appointment(pet, miercoles, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+
+    bloqueos = []
+    real_lock = services.lock_agenda
+
+    def espia(d):
+        bloqueos.append(d)
+        real_lock(d)
+
+    monkeypatch.setattr(services, "lock_agenda", espia)
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/reschedule/", {"scheduled_start": at(lunes, 10, 0).isoformat()},
+        format="json",
+    )
+    assert response.status_code == 200
+    assert parse_datetime(response.json()["scheduled_start"]) == at(lunes, 10, 0)
+    assert bloqueos == [lunes, miercoles]
+
+
+# --- Red de seguridad: restricción de exclusión (BR_17) y bloqueo de fila -------------------------
+
+
+def test_confirm_llega_a_la_restriccion_de_exclusion_del_veterinario(
+    recep_client, pet, vet, room, monkeypatch
+):
+    # Si la comprobación de franja se salta, la restricción de exclusión del veterinario
+    # (BR_17) es la que impide la doble reserva: el save lanza IntegrityError y se traduce a
+    # 400 business_rule con la fila sin cambios.
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    room2 = Room.objects.create(room_number_name="Consultorio 2")
+    make_appointment(otra_mascota, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                     veterinarian=vet, room=room2)
+    cita = make_appointment(pet, day, (10, 0))
+
+    monkeypatch.setattr(services, "is_slot_available", lambda *a, **k: True)
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/confirm/",
+        {"veterinarian": str(vet.id), "room": room.id},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    cita.refresh_from_db()
+    assert cita.status == AppointmentStatus.PENDING
+    assert cita.veterinarian is None and cita.room is None
+
+
+def test_confirm_llega_a_la_restriccion_de_exclusion_del_consultorio(
+    recep_client, pet, vet, room, monkeypatch
+):
+    # Igual que la anterior pero el choque es del consultorio: se saltan las dos comprobaciones
+    # y la restricción de exclusión del consultorio (BR_17) atrapa la doble reserva.
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    add_schedule(vet, day, (8, 0), (12, 0))
+    otto = make_otto()
+    add_schedule(otto, day, (8, 0), (12, 0))
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    make_appointment(otra_mascota, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                     veterinarian=otto, room=room)
+    cita = make_appointment(pet, day, (10, 0))
+
+    monkeypatch.setattr(services, "is_slot_available", lambda *a, **k: True)
+    monkeypatch.setattr(services, "free_rooms", lambda *a, **k: [room])
+    response = recep_client.post(
+        f"{APPOINTMENTS}{cita.pk}/confirm/",
+        {"veterinarian": str(vet.id), "room": room.id},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    cita.refresh_from_db()
+    assert cita.status == AppointmentStatus.PENDING
+    assert cita.room is None
+
+
+def test_lock_appointment_bloquea_la_fila_en_la_bd(pet, vet, room):
+    from django.db import connection, transaction
+
+    from apps.scheduling import services
+
+    day = next_weekday(0)
+    cita = make_appointment(pet, day, (10, 0), status=AppointmentStatus.CONFIRMED,
+                            veterinarian=vet, room=room)
+    with transaction.atomic():
+        locked = services._lock_appointment(cita.pk)
+        assert locked.pk == cita.pk
+        # El select_for_update deja un RowShareLock sobre la tabla en nuestra sesión.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT mode FROM pg_locks "
+                "WHERE relation = 'appointment'::regclass AND pid = pg_backend_pid()"
+            )
+            modos = {fila[0] for fila in cursor.fetchall()}
+    assert "RowShareLock" in modos
 
 
 # --- Cancelar (FR_34, BR_20) ---------------------------------------------------------------------

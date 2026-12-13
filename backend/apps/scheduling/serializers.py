@@ -199,7 +199,27 @@ class ConfirmAppointmentSerializer(serializers.Serializer):
 
 
 class RescheduleAppointmentSerializer(serializers.Serializer):
-    """Reprogramación (FR_33): nueva franja de inicio. La duración sale del tipo de servicio
-    de la cita, que no cambia."""
+    """Reprogramación (FR_33): la nueva franja de inicio, obligatoria. La duración sale del
+    tipo de servicio de la cita, que no cambia, y veterinario y consultorio se conservan — para
+    reasignarlos sin cambiar la franja está ``assign`` (FR_36)."""
 
     scheduled_start = serializers.DateTimeField()
+
+
+class AssignAppointmentSerializer(serializers.Serializer):
+    """Asignación de veterinario y/o consultorio sin cambiar la franja (FR_36): al menos uno
+    de los dos es obligatorio. El estado de la cita no cambia."""
+
+    veterinarian = serializers.PrimaryKeyRelatedField(
+        queryset=veterinarian_queryset().filter(is_active=True),
+        required=False,
+        error_messages=VETERINARIAN_ERROR,
+    )
+    room = serializers.PrimaryKeyRelatedField(
+        queryset=Room.objects.all(), required=False, error_messages=ROOM_ERROR
+    )
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Indica el veterinario o el consultorio a asignar.")
+        return attrs

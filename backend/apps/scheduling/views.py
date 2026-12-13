@@ -22,6 +22,7 @@ from .models import AppointmentStatus, ServiceType
 from .serializers import (
     AppointmentRequestSerializer,
     AppointmentSerializer,
+    AssignAppointmentSerializer,
     AvailableSlotsQuerySerializer,
     AvailableSlotsSerializer,
     ConfirmAppointmentSerializer,
@@ -242,10 +243,25 @@ def available_slots(request):
         summary="Reprogramar una cita a otra franja",
         description=(
             "Cambia la franja de inicio de una cita pendiente o confirmada (FR_33); el fin se "
-            "recalcula con la duración del tipo de servicio. La nueva franja debe estar ofrecida "
-            "y, si la cita ya tiene consultorio, este debe quedar libre en ella (BR_17)."
+            "recalcula con la duración del tipo de servicio, y veterinario y consultorio se "
+            "conservan. La nueva franja debe estar ofrecida para el veterinario actual (o para "
+            "cualquiera si aún no tiene) y el consultorio actual libre en ella, sin doble "
+            "reserva (BR_17). Para reasignar veterinario o consultorio sin cambiar la franja, "
+            "usa assign (FR_36)."
         ),
         request=RescheduleAppointmentSerializer,
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
+    assign=extend_schema(
+        summary="Asignar o reasignar veterinario y consultorio",
+        description=(
+            "Asigna veterinario y/o consultorio a una cita pendiente o confirmada sin cambiar "
+            "su franja (FR_36), p. ej. cuando un consultorio entra en mantenimiento. Al menos "
+            "uno de los dos es obligatorio; el estado no cambia, no puede haber doble reserva "
+            "(BR_17) y solo se revalida lo que cambia: el veterinario nuevo debe tener la franja "
+            "ofrecida y el consultorio nuevo debe estar libre en ella."
+        ),
+        request=AssignAppointmentSerializer,
         responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
     ),
     cancel=extend_schema(
@@ -264,7 +280,8 @@ class AppointmentViewSet(
     viewsets.GenericViewSet,
 ):
     """Citas del módulo Agenda: la solicitud en línea del propietario (T25, FR_30, BR_16) y
-    la gestión en recepción — listar, confirmar, reprogramar y cancelar (T26, FR_32–FR_34).
+    la gestión en recepción — listar, confirmar, reprogramar, asignar y cancelar (T26,
+    FR_32–FR_36).
 
     Permisos por acción para que T43 (propietario) reutilice la misma ruta sin reestructurar:
     cualquier acción que no aparezca en ``role_permissions`` queda denegada por defecto.
@@ -278,6 +295,7 @@ class AppointmentViewSet(
         "retrieve": [RoleName.RECEPTIONIST],
         "confirm": [RoleName.RECEPTIONIST],
         "reschedule": [RoleName.RECEPTIONIST],
+        "assign": [RoleName.RECEPTIONIST],
         "cancel": [RoleName.RECEPTIONIST],
     }
     serializer_class = AppointmentSerializer
@@ -318,12 +336,27 @@ class AppointmentViewSet(
 
     @action(detail=True, methods=["post"])
     def reschedule(self, request, pk=None):
-        """Reprograma una cita a una nueva franja (FR_33)."""
+        """Reprograma una cita a una nueva franja; veterinario y consultorio se conservan
+        (FR_33). Para reasignarlos sin cambiar la franja está assign (FR_36)."""
         appointment = self.get_object()
         data = RescheduleAppointmentSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         try:
             appointment = services.reschedule_appointment(
+                appointment_id=appointment.pk, **data.validated_data
+            )
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)
+
+    @action(detail=True, methods=["post"])
+    def assign(self, request, pk=None):
+        """Asigna o reasigna veterinario y/o consultorio sin cambiar la franja (FR_36)."""
+        appointment = self.get_object()
+        data = AssignAppointmentSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            appointment = services.assign_appointment(
                 appointment_id=appointment.pk, **data.validated_data
             )
         except BusinessRuleError as exc:
