@@ -9,8 +9,10 @@ import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
 import { PageHeader } from '../../components/PageHeader'
-import { formatDateTime, petAge } from '../clients/format'
+import { formatDateTime, formatDay, petAge } from '../clients/format'
 import { usePatientHistory } from './hooks'
+import { VaccinationFormModal } from './VaccinationFormModal'
+import { VaccinationsCard } from './VaccinationsCard'
 
 /** Historial del paciente: datos, alergias y consultas anteriores (FR_21, FR_24). */
 export function PatientHistoryPage() {
@@ -19,7 +21,8 @@ export function PatientHistoryPage() {
   const location = useLocation()
   const user = useCurrentUser()
   const isVet = Boolean(user && hasAnyRole(user.roles, [ROLES.VETERINARIAN]))
-  const [notice] = useState((location.state as { notice?: string } | null)?.notice)
+  const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice)
+  const [vaccinating, setVaccinating] = useState(false)
   const history = usePatientHistory(petId)
 
   if (history.isPending) return <Spinner />
@@ -32,7 +35,7 @@ export function PatientHistoryPage() {
     )
   }
 
-  const { patient, consultations } = history.data
+  const { patient, consultations, vaccinations } = history.data
 
   const columns: Column<Consultation>[] = [
     {
@@ -150,6 +153,31 @@ export function PatientHistoryPage() {
           emptyMessage="Este paciente aún no tiene consultas registradas."
         />
       </Card>
+
+      {/* La pantalla ya es solo para veterinario y asistente, que pueden registrar vacunas (FR_26). */}
+      <VaccinationsCard
+        vaccinations={vaccinations}
+        actions={
+          <Button size="sm" icon="plus" onClick={() => setVaccinating(true)}>
+            Registrar vacuna
+          </Button>
+        }
+      />
+
+      {vaccinating && (
+        <VaccinationFormModal
+          petId={petId}
+          petName={patient.name}
+          onClose={() => setVaccinating(false)}
+          onSaved={(saved) => {
+            setVaccinating(false)
+            setNotice(
+              `Vacuna ${saved.vaccine} registrada` +
+                (saved.next_due_date ? `. Próxima dosis: ${formatDay(saved.next_due_date)}.` : '.'),
+            )
+          }}
+        />
+      )}
     </>
   )
 }

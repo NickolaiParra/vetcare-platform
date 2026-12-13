@@ -2,7 +2,8 @@
 
 Las entradas clínicas no se borran. Una corrección se guarda como una versión nueva que
 apunta a la anterior (BR_11, NFR_21, NFR_22). Cada consulta o cambio de una historia queda
-en la bitácora con el usuario, la acción y la fecha (BR_12, NFR_20).
+en la bitácora con el usuario, la acción y la fecha (BR_12, NFR_20). Las vacunas aplicadas
+guardan su lote y la fecha de la próxima dosis (BR_14).
 """
 
 import uuid
@@ -13,6 +14,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.clients.models import Pet
+from apps.inventory.models import InventoryBatch, Vaccine
 
 
 class ConsultationRecord(models.Model):
@@ -107,3 +109,48 @@ class AuditLog(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} · {self.get_action_display()} · {self.performed_at:%Y-%m-%d %H:%M}"
+
+
+class Vaccination(models.Model):
+    """Vacuna aplicada a una mascota con su lote y su fecha (FR_26, BR_14).
+
+    La próxima dosis se calcula al registrarla con el intervalo de la vacuna (FR_27).
+    """
+
+    id = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False, db_column="vaccination_id"
+    )
+    pet = models.ForeignKey(
+        Pet, on_delete=models.PROTECT, related_name="vaccinations", db_column="pet_id"
+    )
+    vaccine = models.ForeignKey(
+        Vaccine, on_delete=models.PROTECT, related_name="vaccinations", db_column="vaccine_id"
+    )
+    batch = models.ForeignKey(
+        InventoryBatch, on_delete=models.PROTECT, related_name="vaccinations", db_column="batch_id"
+    )
+    administered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="vaccinations",
+        db_column="administered_by_user_id",
+    )
+    administered_date = models.DateField()
+    next_due_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "vaccination"
+        ordering = ["-administered_date"]
+        verbose_name = "vacunación"
+        verbose_name_plural = "vacunaciones"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(next_due_date__isnull=True)
+                | Q(next_due_date__gt=F("administered_date")),
+                name="vaccination_next_due_after_application",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.pet.name} · {self.vaccine} · {self.administered_date:%Y-%m-%d}"

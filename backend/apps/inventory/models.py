@@ -7,6 +7,7 @@ El stock se administra por lote (BR_27). Las entradas solo se registran mediante
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
@@ -71,6 +72,48 @@ class InventoryItem(models.Model):
     @property
     def is_below_threshold(self) -> bool:
         return self.available_quantity < self.minimum_threshold
+
+
+class Vaccine(models.Model):
+    """Datos propios de un ítem de tipo vacuna (tabla ``vaccine`` del Workshop 2, BR_14).
+
+    Con el intervalo de revacunación se calcula la próxima dosis al aplicarla (FR_27).
+    """
+
+    item = models.OneToOneField(
+        InventoryItem,
+        on_delete=models.PROTECT,
+        primary_key=True,
+        related_name="vaccine",
+        db_column="inventory_item_id",
+        limit_choices_to={"item_type": InventoryItemType.VACCINE},
+    )
+    revaccination_interval_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Días hasta la siguiente dosis. Vacío si es de dosis única.",
+    )
+    target_disease = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        db_table = "vaccine"
+        ordering = ["item__name"]
+        verbose_name = "vacuna"
+        verbose_name_plural = "vacunas"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(revaccination_interval_days__isnull=True)
+                | models.Q(revaccination_interval_days__gte=1),
+                name="vaccine_interval_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.item.name
+
+    def clean(self):
+        if self.item_id and self.item.item_type != InventoryItemType.VACCINE:
+            raise ValidationError({"item": "El ítem debe ser de tipo vacuna."})
 
 
 class PurchaseReceipt(models.Model):

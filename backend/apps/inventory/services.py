@@ -19,6 +19,7 @@ from .models import (
     StockAlertType,
     StockConsumption,
     Supplier,
+    Vaccine,
 )
 
 EXPIRATION_ALERT_WINDOW_DAYS = 30
@@ -62,21 +63,44 @@ def delete_supplier(supplier: Supplier) -> None:
 
 
 def inventory_item_queryset():
-    return InventoryItem.objects.select_related("supplier")
+    return InventoryItem.objects.select_related("supplier", "vaccine")
 
 
 @transaction.atomic
 def create_inventory_item(**data) -> InventoryItem:
-    return InventoryItem.objects.create(**data)
+    vaccine = data.pop("vaccine", None)
+    item = InventoryItem.objects.create(**data)
+    _sync_vaccine(item, vaccine)
+    return inventory_item_queryset().get(pk=item.pk)
 
 
 @transaction.atomic
 def update_inventory_item(item: InventoryItem, **data) -> InventoryItem:
+    vaccine = data.pop("vaccine", None)
     for field, value in data.items():
         setattr(item, field, value)
     if data:
         item.save(update_fields=list(data))
-    return item
+    _sync_vaccine(item, vaccine)
+    # Se relee para que la respuesta traiga la vacuna como quedó (o sin ella).
+    return inventory_item_queryset().get(pk=item.pk)
+
+
+def _sync_vaccine(item: InventoryItem, data: dict | None) -> None:
+    """Mantiene la fila ``vaccine`` de un ítem de tipo vacuna (T39, BR_14).
+
+    Toda vacuna tiene su fila, así se puede aplicar apenas tenga lotes; ``data`` trae el
+    intervalo de revacunación y la enfermedad cuando se envían. Si el ítem deja de ser
+    vacuna y nunca se aplicó, la fila se borra.
+    """
+    if item.item_type == InventoryItemType.VACCINE:
+        vaccine, _ = Vaccine.objects.get_or_create(item=item)
+        if data:
+            for field, value in data.items():
+                setattr(vaccine, field, value)
+            vaccine.save(update_fields=list(data))
+    else:
+        Vaccine.objects.filter(item=item, vaccinations__isnull=True).delete()
 
 
 @transaction.atomic
@@ -86,6 +110,8 @@ def delete_inventory_item(item: InventoryItem) -> None:
             "No se puede eliminar un ítem con lotes, consumos o alertas asociadas."
         )
     try:
+        # Los datos de la vacuna son parte del ítem: se borran con él si nunca se aplicó.
+        Vaccine.objects.filter(item=item, vaccinations__isnull=True).delete()
         item.delete()
     except ProtectedError as exc:
         raise InventoryBusinessRuleError(
@@ -302,3 +328,49 @@ class InventoryService:
 
         sync_low_stock_alert(item, available - quantity)
         return consumptions
+
+    @staticmethod
+    @transaction.atomic
+    def deduct_from_batch(
+        batch: InventoryBatch,
+        quantity: int,
+        origin: str,
+        consumed_by: User,
+        reference: str = "",
+        used_on: date | None = None,
+    ) -> StockConsumption:
+        """Descuenta de un lote concreto, p. ej. el de la vacuna que se aplicó (US_VET_03).
+
+        A diferencia de ``deduct``, que escoge los lotes por vencimiento, aquí el lote lo
+        indica quien registra el consumo. Rechaza un lote vencido en ``used_on`` (por defecto,
+        hoy) o sin unidades suficientes. Actualiza la alerta de stock bajo igual que ``deduct``.
+        """
+        if quantity <= 0:
+            raise InventoryBusinessRuleError("La cantidad a descontar debe ser mayor que cero.")
+        if origin not in ConsumptionOrigin.values:
+            raise InventoryBusinessRuleError("El origen del consumo no es válido.")
+
+        batch = InventoryBatch.objects.select_for_update().select_related("item").get(pk=batch.pk)
+        used_on = used_on or timezone.localdate()
+        if batch.expiration_date < used_on:
+            raise InventoryBusinessRuleError(
+                f"El lote {batch.lot_number} venció el {batch.expiration_date:%d/%m/%Y}."
+            )
+        if batch.quantity_remaining < quantity:
+            raise InventoryBusinessRuleError(
+                f"Stock insuficiente en el lote {batch.lot_number}: "
+                f"solicitado {quantity}, disponible {batch.quantity_remaining}."
+            )
+
+        batch.quantity_remaining -= quantity
+        batch.save(update_fields=["quantity_remaining"])
+        consumption = StockConsumption.objects.create(
+            item=batch.item,
+            batch=batch,
+            quantity=quantity,
+            origin=origin,
+            consumed_by=consumed_by,
+            reference=reference,
+        )
+        sync_low_stock_alert(batch.item)
+        return consumption

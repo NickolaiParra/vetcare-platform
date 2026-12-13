@@ -27,6 +27,8 @@ interface Draft {
   sku: string
   minimum_threshold: string
   supplier: string
+  revaccination_interval_days: string
+  target_disease: string
 }
 
 const ITEM_TYPE_OPTIONS = [
@@ -43,7 +45,10 @@ export function InventoryItemFormModal({ item, suppliers, onClose }: Props) {
     sku: item?.sku ?? '',
     minimum_threshold: String(item?.minimum_threshold ?? 0),
     supplier: item ? String(item.supplier) : '',
+    revaccination_interval_days: item?.revaccination_interval_days ? String(item.revaccination_interval_days) : '',
+    target_disease: item?.target_disease ?? '',
   })
+  const isVaccine = input.item_type === 'VACCINE'
   const [errors, setErrors] = useState<Record<string, string>>({})
   const creating = !item
   const supplierOptions = suppliers
@@ -80,6 +85,10 @@ export function InventoryItemFormModal({ item, suppliers, onClose }: Props) {
     if (!Number.isInteger(threshold) || threshold < 0) {
       validationErrors.minimum_threshold = 'Escribe un umbral igual o mayor que cero.'
     }
+    const interval = input.revaccination_interval_days.trim()
+    if (isVaccine && interval && !(Number.isInteger(Number(interval)) && Number(interval) >= 1)) {
+      validationErrors.revaccination_interval_days = 'Escribe un número de días mayor que cero, o déjalo vacío.'
+    }
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors)
       return
@@ -91,6 +100,11 @@ export function InventoryItemFormModal({ item, suppliers, onClose }: Props) {
       sku: input.sku.trim(),
       minimum_threshold: threshold,
       supplier: Number(input.supplier),
+      // Datos de la vacuna (T39): con ellos se calcula la próxima dosis al aplicarla.
+      ...(isVaccine && {
+        revaccination_interval_days: interval ? Number(interval) : null,
+        target_disease: input.target_disease.trim(),
+      }),
     })
   }
 
@@ -163,6 +177,28 @@ export function InventoryItemFormModal({ item, suppliers, onClose }: Props) {
             disabled={supplierOptions.length === 0}
           />
         </div>
+        {isVaccine && (
+          <div className="form-row">
+            <TextField
+              label="Repetir cada (días)"
+              type="number"
+              min={1}
+              step={1}
+              value={input.revaccination_interval_days}
+              onChange={(event) => set('revaccination_interval_days', event.target.value)}
+              error={errors.revaccination_interval_days}
+              hint="Ej.: 365 para una vacuna anual. Vacío si es de dosis única."
+            />
+            <TextField
+              label="Enfermedad que previene (opcional)"
+              placeholder="Ej.: Rabia"
+              value={input.target_disease}
+              onChange={(event) => set('target_disease', event.target.value)}
+              error={errors.target_disease}
+              maxLength={100}
+            />
+          </div>
+        )}
       </Form>
     </Modal>
   )

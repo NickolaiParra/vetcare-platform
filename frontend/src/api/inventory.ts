@@ -29,6 +29,10 @@ export interface InventoryItem {
   minimum_threshold: number
   supplier: number
   is_active: boolean
+  /** Solo vacunas: días hasta la siguiente dosis; null si es de dosis única o no es vacuna. */
+  revaccination_interval_days: number | null
+  /** Solo vacunas: enfermedad que previene; null si no es vacuna. */
+  target_disease: string | null
 }
 
 export interface InventoryItemInput {
@@ -38,6 +42,8 @@ export interface InventoryItemInput {
   minimum_threshold?: number
   supplier: number
   is_active?: boolean
+  revaccination_interval_days?: number | null
+  target_disease?: string
 }
 
 export interface PurchaseReceiptLineInput {
