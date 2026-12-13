@@ -9,6 +9,7 @@ import { CorrectConsultationPage } from '../features/clinical/CorrectConsultatio
 import { NewConsultationPage } from '../features/clinical/NewConsultationPage'
 import { PatientHistoryPage } from '../features/clinical/PatientHistoryPage'
 import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
+import { HospitalizationPage } from '../features/hospitalization/HospitalizationPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { StaffPage } from '../features/staff/StaffPage'
@@ -121,7 +122,7 @@ export const STAFF_ROUTES: AppRoute[] = [
     label: 'Hospitalización',
     icon: 'bed',
     roles: [VETERINARIAN, ASSISTANT],
-    element: <PlaceholderPage title="Hospitalización" description="Mapa de ocupación y registro de rondas." />,
+    element: <HospitalizationPage />,
   },
   {
     path: '/salas',

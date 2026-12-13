@@ -270,6 +270,26 @@ Rules:
 - To serialize concurrent requests, `services.lock_agenda(day)` is taken before checking the pet and the slot and inserting: a transaction advisory lock keyed by the day's local date that covers the whole calculation (all vets and the shared room capacity) and is released at commit. The exclusion constraint (BR_17) remains the backstop, translated to `400 business_rule`.
 - On creation the reception team is notified by e-mail (FR_31, BR_21; console backend in development, see `docker compose logs api`). The body carries only what reception needs for triage — it does **not** include the owner's national ID — and the message is sent once with the receptionists in `bcc`, so their addresses are not exposed to each other (Law 1581 of 2012). The mail is sent with `transaction.on_commit` — only if the transaction commits, and without holding the agenda lock while waiting on SMTP — and a delivery failure is logged (NFR_31) but never fails the request. The pending request already reserves capacity in `available-slots` (the T24 rule), so the slot disappears from the listing for others.
 
+## Hospitalization
+
+The veterinarian admits a patient to a free cage with an initial status and discharges it when ready; the occupancy map always shows which cages are free and the status of each patient (US_VET_05, FR_42–FR_47).
+
+| Endpoint | Who | Body | Notes |
+|---|---|---|---|
+| `GET /api/hospitalization/cages/` | Veterinarian, Assistant | | Every cage with `occupancy_status` and its active `hospitalization` (or `null`). Not paginated, 2 queries |
+| `GET /api/hospitalization/hospitalizations/?active=true&pet=<id>` | Veterinarian, Assistant | | Paginated, newest first. `active=false` lists the discharged ones |
+| `GET /api/hospitalization/hospitalizations/<id>/` | Veterinarian, Assistant | | One hospitalization |
+| `POST /api/hospitalization/hospitalizations/` | Veterinarian | `{"pet", "cage", "initial_status", "admission_reason", "admission_date"}` | `initial_status` is `CRITICAL`, `STABLE` or `UNDER_OBSERVATION`. `admission_date` is optional (now) and cannot be in the future |
+| `POST /api/hospitalization/hospitalizations/<id>/discharge/` | Veterinarian | `{"discharge_summary", "discharge_date"}` | Frees the cage. `discharge_date` is optional (now) |
+
+Rules:
+
+- Only a `FREE` cage accepts a patient (BR_23); an occupied or out-of-service cage gets `400` with `code: "business_rule"`. The cage row is locked during the admission, so two simultaneous admissions cannot both win.
+- A pet that is already hospitalized, or is not `ACTIVE`, cannot be admitted.
+- The initial status is stored in `status_change` with an empty `previous_status` (BR_24), so the status log (T33) starts at admission.
+- Discharge needs a summary and a date not earlier than the admission (BR_26). A discharged hospitalization cannot be discharged again.
+- The ten initial cages (P-01 to P-06 in the dog ward, G-01 to G-04 in the cat and exotics ward) are created by migration `hospitalization/0002_seed_cages.py`. Adding cages or marking one out of service is done in the Django admin.
+
 ## Frontend
 
 ```

@@ -132,6 +132,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "AppointmentStatusEnum": "apps.scheduling.models.AppointmentStatus",
         "PetStatusEnum": "apps.clients.models.PetStatus",
+        "HealthStatusEnum": "apps.hospitalization.models.HealthStatus",
     },
     "TAGS": [
         {"name": "accounts", "description": "Login, sesión, personal y cuentas de propietarios."},
