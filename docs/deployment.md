@@ -5,7 +5,7 @@ Dos servicios en un proyecto de Railway:
 | Servicio | Origen | Qué hace |
 |---|---|---|
 | `Postgres` | Plantilla PostgreSQL de Railway | Base de datos |
-| `vetcare-api` | Este repo, raíz, `Dockerfile` | Compila el frontend y lo sirve Django (WhiteNoise) junto con la API en el mismo dominio, sin CORS. Al arrancar aplica las migraciones y, si `DEMO_PASSWORD` está definida, carga el seed demo (no hace nada si ya está) |
+| `vetcare-api` | Este repo, raíz, `Dockerfile` | Compila el frontend y lo sirve Django (WhiteNoise) junto con la API en el mismo dominio, sin CORS. Al arrancar aplica las migraciones y, con `SEED_DEMO=1`, carga el seed demo (no hace nada si ya está) |
 
 El servicio responde: `/api/...` (API, Swagger en `/api/docs/`), `/admin/`, `/static/` (admin y Swagger), los archivos del frontend, y `index.html` en cualquier otra ruta para que React Router la resuelva.
 
@@ -19,7 +19,8 @@ El servicio responde: `/api/...` (API, Swagger en `/api/docs/`), `/admin/`, `/st
 | `FRONTEND_URL` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` (enlaces de los correos) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Referencias a `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` de `Postgres` |
 | `PORT` | `8000` |
-| `DEMO_PASSWORD` | Opcional: contraseña de las cuentas demo |
+| `SEED_DEMO` | `1` para cargar los datos de demostración |
+| `DEMO_PASSWORD` | Opcional: contraseña de las cuentas demo. Sin ella, el seed crea una aleatoria y la imprime en el log del despliegue |
 
 Los correos se escriben en los logs mientras no se configure SMTP (`DJANGO_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`).
 

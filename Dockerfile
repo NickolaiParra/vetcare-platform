@@ -25,6 +25,6 @@ COPY --from=frontend /frontend/dist ./frontend_dist
 RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
 
 EXPOSE 8000
-# Migra al arrancar y, si DEMO_PASSWORD está definida, carga los datos de demostración (no hace
-# nada si ya están).
-CMD ["sh", "-c", "python manage.py migrate --noinput && if [ -n \"$DEMO_PASSWORD\" ]; then python manage.py seed_demo; fi && exec gunicorn config.wsgi:application --bind [::]:${PORT} --workers ${WEB_CONCURRENCY:-2} --access-logfile -"]
+# Migra al arrancar y, con SEED_DEMO=1, carga los datos de demostración (no hace nada si ya están;
+# la contraseña es DEMO_PASSWORD o una aleatoria que se imprime en el log).
+CMD ["sh", "-c", "python manage.py migrate --noinput && if [ \"$SEED_DEMO\" = 1 ]; then python manage.py seed_demo; fi && exec gunicorn config.wsgi:application --bind [::]:${PORT} --workers ${WEB_CONCURRENCY:-2} --access-logfile -"]
