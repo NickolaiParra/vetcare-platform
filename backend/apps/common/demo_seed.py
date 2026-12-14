@@ -205,7 +205,8 @@ ITEMS = [
 ]
 
 # (sku, lote, días hasta vencer, cantidad). Hay un lote por vencer (parvovirus), uno vencido
-# (meloxicam) y un ítem con stock bajo (metronidazol), para que se vean las alertas.
+# (meloxicam) y un ítem con stock bajo que además vence pronto (metronidazol), para que se
+# vean las alertas, incluidas las dos a la vez.
 BATCHES = [
     ("VAC-RAB", "RAB-2026-11", 300, 40),
     ("VAC-DHP", "DHP-2026-09", 20, 12),
@@ -214,7 +215,7 @@ BATCHES = [
     ("MED-AMX", "AMX-0925", 400, 200),
     ("MED-MLX", "MLX-0724", -5, 3),
     ("MED-MLX", "MLX-1125", 500, 10),
-    ("MED-MTZ", "MTZ-0826", 180, 8),
+    ("MED-MTZ", "MTZ-0826", 15, 8),
     ("SUP-JER3", "JER-4411", 900, 300),
     ("SUP-GAS", "GAS-2201", 700, 150),
     ("SUP-VEN", "VEN-1180", 800, 40),

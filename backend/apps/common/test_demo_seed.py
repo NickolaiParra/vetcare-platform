@@ -35,6 +35,9 @@ def test_crea_datos_de_cada_modulo():
     assert Cage.objects.filter(occupancy_status=CageStatus.OCCUPIED).count() == 3
     alerts = set(StockAlert.objects.values_list("alert_type", flat=True))
     assert {StockAlertType.LOW_STOCK, StockAlertType.EXPIRATION} <= alerts
+    # Un ítem con las dos alertas a la vez: stock bajo y un lote por vencer.
+    both = StockAlert.objects.filter(item__sku="MED-MTZ", resolved_at__isnull=True)
+    assert set(both.values_list("alert_type", flat=True)) == set(StockAlertType.values)
 
 
 def test_las_cuentas_nuevas_usan_la_contrasena_y_el_portal_ve_su_ficha():
