@@ -61,7 +61,12 @@ export function MyAgendaPage() {
             <Button size="sm" variant="secondary" onClick={() => shiftDay(-1)} aria-label="Día anterior">
               ‹
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDate(todayISODate())}>
+            <Button
+              size="sm"
+              variant={isToday ? 'primary' : 'ghost'}
+              aria-pressed={isToday}
+              onClick={() => setDate(todayISODate())}
+            >
               Hoy
             </Button>
             <Button size="sm" variant="secondary" onClick={() => shiftDay(1)} aria-label="Día siguiente">

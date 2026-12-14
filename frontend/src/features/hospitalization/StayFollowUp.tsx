@@ -9,7 +9,7 @@ import {
   type Hospitalization,
 } from '../../api/hospitalization'
 import { Button } from '../../components/Button'
-import { Alert, Spinner } from '../../components/Feedback'
+import { Alert, Badge, Spinner } from '../../components/Feedback'
 import { Select, TextArea } from '../../components/Form'
 import { formatDateTime } from '../clients/format'
 import { hospitalizationQueryKeys, useTimeline } from './hooks'
@@ -18,6 +18,17 @@ interface Props {
   stay: Hospitalization
   isVet: boolean
   onStatusChanged: (saved: Hospitalization) => void
+}
+
+/** "hace 5 min", "hace 3 h", "hace 2 días": para ver de un vistazo qué tan reciente es cada evento. */
+function timeAgo(iso: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000))
+  if (minutes < 1) return 'ahora'
+  if (minutes < 60) return `hace ${minutes} min`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `hace ${hours} h`
+  const days = Math.round(hours / 24)
+  return days === 1 ? 'hace 1 día' : `hace ${days} días`
 }
 
 const STATUS_OPTIONS = (Object.keys(HEALTH_STATUS_LABELS) as HealthStatus[]).map((value) => ({
@@ -106,6 +117,7 @@ export function StayFollowUp({ stay, isVet, onStatusChanged }: Props) {
 
       <div>
         <span className="field-label">Línea de tiempo</span>
+        <span className="muted stay-timeline-hint">Lo más reciente arriba · el ingreso, al final.</span>
         {timeline.isPending ? (
           <Spinner />
         ) : timeline.isError ? (
@@ -113,9 +125,16 @@ export function StayFollowUp({ stay, isVet, onStatusChanged }: Props) {
         ) : (
           <ol className="stay-timeline">
             {timeline.data.map((event, index) => (
-              <li key={index} className={`stay-event stay-event-${event.kind.toLowerCase()}`}>
-                <span className="muted stay-event-meta">
-                  {formatDateTime(event.at)} · {event.by}
+              <li
+                key={index}
+                className={`stay-event stay-event-${event.kind.toLowerCase()} ${index === 0 ? 'stay-event-latest' : ''}`}
+              >
+                <span className="stay-event-meta">
+                  {index === 0 && <Badge tone="info">Más reciente</Badge>}
+                  <span className="stay-event-kind">{event.kind === 'ROUND' ? 'Ronda' : 'Estado'}</span>
+                  <span className="muted">
+                    {timeAgo(event.at)} · {formatDateTime(event.at)} · {event.by}
+                  </span>
                 </span>
                 {event.kind === 'ROUND' ? (
                   <span>{event.notes}</span>
