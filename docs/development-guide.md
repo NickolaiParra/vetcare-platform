@@ -127,6 +127,7 @@ Reception registers owners and their pets (US_RECEPTIONIST_01), and any staff me
 | `GET /api/clients/owners/<id>/` | Any staff role | | Owner with their pets |
 | `POST /api/clients/owners/<id>/pets/` | Receptionist, Administrator | `{"species", "name", "breed", "date_of_birth", "gender", "current_weight", "allergies"}` | Links a new pet to an existing owner. `species` is the id from the species list |
 | `GET /api/clients/species/` | Any staff role | | Species the clinic treats (not paginated) |
+| `GET /api/clients/me/` | Pet Owner | | The owner's own record with their pets, for the portal (e.g. choosing the pet when requesting an appointment, FR_30, US_OWNER_01). `404` if the account has no linked owner record; staff get `403` — they use the search above |
 
 Rules:
 
@@ -257,7 +258,7 @@ Rules (BR_18, BR_17):
 
 ### Online appointment requests
 
-`POST /api/scheduling/appointments/` lets a Pet Owner request an appointment online (FR_30, US_OWNER_01); it stays `PENDING` until the Receptionist confirms it (BR_16). The route is shared with later tasks, so permissions are per action (`RoleActionPermission`, denied by default): today only `create` is enabled, and only for the Owner role — T26 (reception) and T43 (owner self-service) will add their own actions.
+`POST /api/scheduling/appointments/` lets a Pet Owner request an appointment online (FR_30, US_OWNER_01); it stays `PENDING` until the Receptionist confirms it (BR_16). The route is shared with later tasks, so permissions are per action (`RoleActionPermission`, denied by default): the Owner role has `create` and `mine`, the Receptionist the management actions (see below) — T43 (owner self-service, FR_39–FR_41) will add its own actions to the same route.
 
 | Endpoint | Who | Body | Notes |
 |---|---|---|---|
@@ -272,11 +273,12 @@ Rules:
 
 ### Reception appointment management
 
-`GET /api/scheduling/appointments/` and the actions `POST /api/scheduling/appointments/<id>/confirm/`, `.../reschedule/`, `.../assign/` and `.../cancel/` let the Receptionist manage the requests (FR_32–FR_36, US_RECEPTIONIST_02). These actions are Receptionist-only; the Owner's `create` from T25 is unchanged, and T43 will add the owner's own actions to the same route (per-action permissions, denied by default).
+`GET /api/scheduling/appointments/` and the actions `POST /api/scheduling/appointments/<id>/confirm/`, `.../reschedule/`, `.../assign/` and `.../cancel/` let the Receptionist manage the requests (FR_32–FR_36, US_RECEPTIONIST_02). These actions are Receptionist-only; the Owner's `create` from T25 is unchanged, and T43 will add the owner's own actions to the same route (per-action permissions, denied by default). T27 builds the screens on top of this API: `/agenda` (reception's daily agenda with pending requests and assignment), `/horarios` (administrator's weekly schedules and time off) and the owner portal's `/portal/citas` (appointment list) + `/portal/citas/nueva` (online request, which reads the pets from `GET /api/clients/me/`).
 
 | Endpoint | Who | Body | Notes |
 |---|---|---|---|
-| `GET /api/scheduling/appointments/` | Receptionist | | Paginated list, soonest first. Filter `?status=PENDING` for the requests to confirm; an unknown status is `400` (not an empty list) |
+| `GET /api/scheduling/appointments/` | Receptionist | | Paginated list, soonest first. Filter `?status=PENDING` for the requests to confirm; an unknown status is `400` (not an empty list). Each appointment includes `owner_name`, `veterinarian_name` and `room_name` so the reception agenda (T27) can render them without extra queries |
+| `GET /api/scheduling/appointments/mine/` | Pet Owner | | The owner's own appointments, soonest first (portal "Mis citas"); same `?status=` filter. `400` if the account has no linked owner record; staff get `403`. T43 (FR_39, FR_40) reuses this action |
 | `GET /api/scheduling/appointments/<id>/` | Receptionist | | `200`, `404` if it does not exist |
 | `POST /api/scheduling/appointments/<id>/confirm/` | Receptionist | `{"veterinarian", "room"}` | `200` with the appointment now `CONFIRMED` (FR_32). `400 code: "business_rule"` if it is not `PENDING`, the slot is not offered for that veterinarian, the room is not free for the whole slot, the pet is no longer `ACTIVE`, or the pet has another overlapping appointment |
 | `POST /api/scheduling/appointments/<id>/reschedule/` | Receptionist | `{"scheduled_start", "veterinarian"?, "room"?}` — `scheduled_start` required | `200`; moves the appointment (FR_33) and, if sent, changes its veterinarian and/or room in the same operation (FR_36). The end is recomputed from the service type; status and anything not sent are kept. The new slot must be offered for the resulting veterinarian (or any veterinarian if it has none) and the resulting room must be free in it, excluding the appointment itself; the pet must still be `ACTIVE`. Reassignment without moving the slot is `assign` |
