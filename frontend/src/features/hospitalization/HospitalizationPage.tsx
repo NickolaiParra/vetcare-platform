@@ -14,6 +14,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { formatDateTime } from '../clients/format'
 import { AdmissionModal } from './AdmissionModal'
 import { DischargeModal } from './DischargeModal'
+import { StayFollowUp } from './StayFollowUp'
 import { useOccupancyMap } from './hooks'
 
 const HEALTH_TONE: Record<HealthStatus, 'error' | 'success' | 'warning'> = {
@@ -37,7 +38,7 @@ function groupByWard(cages: CageOnMap[]): [string, CageOnMap[]][] {
   return [...wards.entries()]
 }
 
-/** Mapa de ocupación de jaulas con ingreso y alta (FR_42–FR_47, US_VET_05). */
+/** Mapa de ocupación de jaulas con ingreso, rondas, cambios de estado y alta (FR_42–FR_47, US_VET_05). */
 export function HospitalizationPage() {
   const user = useCurrentUser()
   const isVet = Boolean(user && hasAnyRole(user.roles, [ROLES.VETERINARIAN]))
@@ -69,7 +70,7 @@ export function HospitalizationPage() {
     <>
       <PageHeader
         title="Hospitalización"
-        subtitle="Mapa de ocupación de jaulas. Haz clic en una jaula ocupada para ver al paciente."
+        subtitle="Mapa de ocupación de jaulas. Haz clic en una jaula ocupada para ver al paciente, anotar rondas o cambiar su estado."
         actions={
           isVet && (
             <Button icon="plus" onClick={() => setAdmittingTo('any')} disabled={freeCages.length === 0}>
@@ -177,6 +178,14 @@ export function HospitalizationPage() {
                   <dt>Motivo</dt>
                   <dd>{stay.admission_reason || '—'}</dd>
                 </dl>
+                <StayFollowUp
+                  key={stay.id}
+                  stay={stay}
+                  isVet={isVet}
+                  onStatusChanged={(saved) =>
+                    setNotice(`${saved.pet.name} ahora está ${HEALTH_STATUS_LABELS[saved.current_status].toLowerCase()}.`)
+                  }
+                />
                 {isVet && (
                   <Button variant="secondary" onClick={() => setDischarging(true)}>
                     Dar de alta

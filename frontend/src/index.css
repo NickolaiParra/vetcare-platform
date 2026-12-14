@@ -1614,3 +1614,115 @@ button.tg-event:hover {
   gap: 0.4rem;
   margin-top: 0.75rem;
 }
+
+/* ===== Seguimiento del paciente internado ===== */
+.stay-follow-up {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.stay-status-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.stay-status-row > :first-child {
+  flex: 1;
+}
+.hospital-panel .stay-status-row .btn {
+  align-self: flex-end;
+  margin-bottom: 0.15rem;
+}
+.stay-round-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.stay-timeline {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.stay-event {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding-left: 0.65rem;
+  border-left: 3px solid var(--border);
+  font-size: 0.9rem;
+}
+.stay-event-status {
+  border-left-color: var(--primary);
+}
+.stay-event-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+}
+.stay-event-kind {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 0.7rem;
+}
+.stay-event-latest {
+  background: var(--primary-soft, rgba(37, 99, 235, 0.08));
+  border-radius: 0 6px 6px 0;
+  padding: 0.4rem 0.5rem 0.4rem 0.65rem;
+}
+.stay-timeline-hint {
+  display: block;
+  font-size: 0.78rem;
+}
+
+/* ===== Mi agenda (veterinario) ===== */
+.vet-agenda {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.vet-agenda-item {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius, 8px);
+}
+.vet-agenda-closed {
+  border-left-color: var(--border);
+  opacity: 0.75;
+}
+.vet-agenda-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.vet-agenda-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+@media (max-width: 720px) {
+  .vet-agenda-item {
+    grid-template-columns: 1fr;
+    gap: 0.4rem;
+  }
+  .vet-agenda-actions {
+    align-items: flex-start;
+  }
+}

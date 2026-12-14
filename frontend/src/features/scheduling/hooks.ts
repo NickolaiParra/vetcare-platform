@@ -3,6 +3,7 @@ import { listStaff } from '../../api/staff'
 import {
   fetchAllPages,
   getAvailableSlots,
+  getMyAgenda,
   listAppointments,
   listMyAppointments,
   listSchedules,
@@ -16,6 +17,7 @@ export const schedulingQueryKeys = {
   pending: ['scheduling', 'appointments', 'pending'] as const,
   day: (date: string) => ['scheduling', 'appointments', 'day', date] as const,
   mine: ['scheduling', 'mine'] as const,
+  vetAgenda: (date: string) => ['scheduling', 'vet-agenda', date] as const,
   slots: (query: SlotsQuery) => ['scheduling', 'slots', query] as const,
   schedules: (filters: CollectionFilters) => ['scheduling', 'schedules', filters] as const,
   timeOff: (filters: CollectionFilters) => ['scheduling', 'time-off', filters] as const,
@@ -88,5 +90,15 @@ export function useVeterinarians() {
   return useQuery({
     queryKey: ['staff', 'veterinarians'] as const,
     queryFn: () => fetchAllPages((page) => listStaff({ role: 'VETERINARIAN', is_active: 'true', page })),
+  })
+}
+
+/** Mi agenda del veterinario en un día. Se refresca para ver lo que confirme la recepción. */
+export function useMyAgenda(date: string) {
+  return useQuery({
+    queryKey: schedulingQueryKeys.vetAgenda(date),
+    queryFn: () => getMyAgenda(date),
+    placeholderData: keepPreviousData,
+    refetchInterval: AGENDA_REFRESH_MS,
   })
 }

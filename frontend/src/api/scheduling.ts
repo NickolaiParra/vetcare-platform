@@ -241,3 +241,21 @@ export async function updateTimeOff(id: string, input: Partial<TimeOffInput>): P
 export async function deleteTimeOff(id: string): Promise<void> {
   await api.delete(`${TIME_OFF}${id}/`)
 }
+
+/** Mi agenda (veterinario): mis citas confirmadas y ya cerradas del día ("AAAA-MM-DD"). */
+export async function getMyAgenda(date: string): Promise<Appointment[]> {
+  const { data } = await api.get<Appointment[]>(`${APPOINTMENTS}agenda/`, { params: { date } })
+  return data
+}
+
+/** El veterinario atendió la cita: queda completada. */
+export async function completeAppointment(id: string): Promise<Appointment> {
+  const { data } = await api.post<Appointment>(`${APPOINTMENTS}${id}/complete/`, {})
+  return data
+}
+
+/** La mascota no llegó (solo cuando la hora de la cita ya pasó). */
+export async function markNoShow(id: string): Promise<Appointment> {
+  const { data } = await api.post<Appointment>(`${APPOINTMENTS}${id}/no-show/`, {})
+  return data
+}

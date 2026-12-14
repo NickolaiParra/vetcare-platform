@@ -103,3 +103,24 @@ class CageMapSerializer(serializers.ModelSerializer):
         if active is None:
             active = list(cage.hospitalizations.filter(discharge_date__isnull=True))
         return HospitalizationSerializer(active[0]).data if active else None
+
+
+class RoundSerializer(serializers.Serializer):
+    """Entrada: observación de una ronda (FR_45)."""
+
+    notes = serializers.CharField(max_length=5000)
+
+
+class StatusChangeInputSerializer(serializers.Serializer):
+    """Entrada: nuevo estado del paciente (FR_46, BR_24)."""
+
+    new_status = serializers.ChoiceField(choices=HealthStatus.choices)
+
+
+class TimelineEventSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["ROUND", "STATUS"])
+    at = serializers.DateTimeField()
+    by = serializers.CharField(source="by.get_full_name")
+    notes = serializers.CharField(allow_blank=True)
+    previous_status = serializers.ChoiceField(choices=HealthStatus.choices, allow_null=True)
+    new_status = serializers.ChoiceField(choices=HealthStatus.choices, allow_null=True)

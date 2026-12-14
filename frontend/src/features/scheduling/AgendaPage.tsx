@@ -60,6 +60,7 @@ export function AgendaPage() {
   const gridRef = useRef<HTMLDivElement>(null)
 
   const isPastDay = date < todayISODate()
+  const isToday = date === todayISODate()
   const slots = useAvailableSlots(
     { date, service_type: placing?.service_type ?? 'GENERAL_CONSULTATION', exclude_appointment: placing?.id },
     placing !== null && !isPastDay,
@@ -284,7 +285,12 @@ export function AgendaPage() {
               <Button size="sm" variant="secondary" onClick={() => shiftDay(-1)} aria-label="Día anterior">
                 ‹
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setDate(todayISODate())}>
+              <Button
+                size="sm"
+                variant={isToday ? 'primary' : 'ghost'}
+                aria-pressed={isToday}
+                onClick={() => setDate(todayISODate())}
+              >
                 Hoy
               </Button>
               <Button size="sm" variant="secondary" onClick={() => shiftDay(1)} aria-label="Día siguiente">

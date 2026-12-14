@@ -15,6 +15,7 @@ import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { SuppliesPage } from '../features/inventory/SuppliesPage'
 import { AgendaPage } from '../features/scheduling/AgendaPage'
+import { MyAgendaPage } from '../features/scheduling/MyAgendaPage'
 import { MyAppointmentsPage } from '../features/scheduling/MyAppointmentsPage'
 import { RequestAppointmentPage } from '../features/scheduling/RequestAppointmentPage'
 import { SchedulesPage } from '../features/scheduling/SchedulesPage'
@@ -65,6 +66,14 @@ export const STAFF_ROUTES: AppRoute[] = [
     // solo le permite a ella listarlas y gestionarlas, así que el veterinario no entra aquí.
     roles: [RECEPTIONIST],
     element: <AgendaPage />,
+  },
+  {
+    path: '/mi-agenda',
+    label: 'Mi agenda',
+    icon: 'calendar',
+    // Las citas que la recepción le confirmó al veterinario: las atiende o marca inasistencia.
+    roles: [VETERINARIAN],
+    element: <MyAgendaPage />,
   },
   {
     path: '/clientes',

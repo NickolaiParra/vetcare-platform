@@ -5,6 +5,7 @@ Solo validan la entrada, llaman a services y responden.
 
 from datetime import timedelta
 
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
@@ -261,6 +262,33 @@ def available_slots(request):
         parameters=[STATUS_FILTER, APPOINTMENT_DATE_FILTER],
         responses={200: AppointmentSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
     ),
+    agenda=extend_schema(
+        summary="Mi agenda (veterinario)",
+        description=(
+            "Citas confirmadas, completadas o con inasistencia del veterinario en sesión, el día "
+            "indicado (hoy si no se envía), por hora. Sin paginar."
+        ),
+        parameters=[APPOINTMENT_DATE_FILTER],
+        responses={200: AppointmentSerializer(many=True), 403: ErrorSerializer},
+    ),
+    complete=extend_schema(
+        summary="Marcar una cita como atendida",
+        description=(
+            "El veterinario asignado cierra su cita confirmada como completada, desde el día de "
+            "la cita. Las de otro veterinario responden 404."
+        ),
+        request=None,
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
+    no_show=extend_schema(
+        summary="Marcar inasistencia",
+        description=(
+            "La mascota no llegó a una cita confirmada cuya hora ya pasó. La marca el "
+            "veterinario asignado o la recepción."
+        ),
+        request=None,
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+    ),
     mine=extend_schema(
         summary="Mis citas (portal del propietario)",
         description=(
@@ -371,6 +399,10 @@ class AppointmentViewSet(
         "reschedule": [RoleName.RECEPTIONIST, RoleName.OWNER],
         "assign": [RoleName.RECEPTIONIST],
         "cancel": [RoleName.RECEPTIONIST, RoleName.OWNER],
+        # Agenda del veterinario (T33): ve sus citas y las cierra.
+        "agenda": [RoleName.VETERINARIAN],
+        "complete": [RoleName.VETERINARIAN],
+        "no_show": [RoleName.VETERINARIAN, RoleName.RECEPTIONIST],
     }
     serializer_class = AppointmentSerializer
 
@@ -382,6 +414,13 @@ class AppointmentViewSet(
 
     def get_queryset(self):
         # Los filtros son de los listados; las acciones sobre una cita la buscan solo por id.
+        if getattr(self, "swagger_fake_view", False):  # Generación del esquema OpenAPI.
+            return services.appointment_queryset()
+        if self.action in ("complete", "no_show") and not has_any_role(
+            self.request, [RoleName.RECEPTIONIST]
+        ):
+            # El veterinario solo cierra sus citas: las de otros responden 404.
+            return services.appointment_queryset().filter(veterinarian=self.request.user)
         if self.action not in ("list", "mine"):
             if self._as_owner():
                 # El propietario solo encuentra sus citas: las de otros responden 404.
@@ -490,6 +529,32 @@ class AppointmentViewSet(
                 )
             else:
                 appointment = services.cancel_appointment(appointment_id=appointment.pk)
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)
+
+    @action(detail=False, methods=["get"])
+    def agenda(self, request):
+        query = AppointmentListQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        day = query.validated_data.get("date") or timezone.localdate()
+        appointments = services.vet_agenda(request.user, day)
+        return Response(AppointmentSerializer(appointments, many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def complete(self, request, pk=None):
+        appointment = self.get_object()
+        try:
+            appointment = services.complete_appointment(appointment_id=appointment.pk)
+        except BusinessRuleError as exc:
+            raise _business_error(exc) from exc
+        return Response(AppointmentSerializer(appointment).data)
+
+    @action(detail=True, methods=["post"], url_path="no-show")
+    def no_show(self, request, pk=None):
+        appointment = self.get_object()
+        try:
+            appointment = services.mark_no_show(appointment_id=appointment.pk)
         except BusinessRuleError as exc:
             raise _business_error(exc) from exc
         return Response(AppointmentSerializer(appointment).data)

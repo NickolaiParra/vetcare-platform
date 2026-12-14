@@ -10,7 +10,14 @@ from apps.accounts.models import User
 from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet, PetStatus
 
-from .models import Cage, CageStatus, HealthStatus, Hospitalization, StatusChange
+from .models import (
+    Cage,
+    CageStatus,
+    HealthStatus,
+    Hospitalization,
+    RoundObservation,
+    StatusChange,
+)
 
 
 def hospitalization_queryset() -> QuerySet[Hospitalization]:
@@ -121,3 +128,76 @@ def discharge(
     hospitalization.save(update_fields=["discharge_date", "discharge_summary"])
     Cage.objects.filter(pk=hospitalization.cage_id).update(occupancy_status=CageStatus.FREE)
     return hospitalization
+
+
+# --- Rondas y cambios de estado (FR_45, FR_46, BR_24) -----------------------------------
+
+
+def _active_for_update(hospitalization: Hospitalization) -> Hospitalization:
+    hospitalization = (
+        Hospitalization.objects.select_for_update().select_related("pet").get(pk=hospitalization.pk)
+    )
+    if not hospitalization.is_active:
+        raise BusinessRuleError(
+            f"{hospitalization.pet.name} ya fue dada de alta: no se anotan rondas ni estados."
+        )
+    return hospitalization
+
+
+@transaction.atomic
+def record_round(hospitalization: Hospitalization, *, staff: User, notes: str) -> RoundObservation:
+    """Anota lo que se observó en la ronda, con quién y cuándo."""
+    hospitalization = _active_for_update(hospitalization)
+    if not notes.strip():
+        raise BusinessRuleError("Escribe lo que observaste en la ronda.")
+    return RoundObservation.objects.create(
+        hospitalization=hospitalization, staff_user=staff, notes=notes.strip()
+    )
+
+
+@transaction.atomic
+def change_status(
+    hospitalization: Hospitalization, *, veterinarian: User, new_status: str
+) -> StatusChange:
+    """Cambia el estado del paciente y deja el cambio en la bitácora con el estado anterior
+    (BR_24). El mapa de ocupación toma el color del estado nuevo."""
+    if new_status not in HealthStatus.values:
+        raise BusinessRuleError("El estado no es válido.")
+    hospitalization = _active_for_update(hospitalization)
+    previous = hospitalization.current_status
+    if previous == new_status:
+        raise BusinessRuleError("El paciente ya tiene ese estado.")
+    hospitalization.current_status = new_status
+    hospitalization.save(update_fields=["current_status"])
+    return StatusChange.objects.create(
+        hospitalization=hospitalization,
+        changed_by=veterinarian,
+        previous_status=previous,
+        new_status=new_status,
+    )
+
+
+def timeline(hospitalization: Hospitalization) -> list[dict]:
+    """Rondas y cambios de estado de la internación, del más reciente al más antiguo."""
+    events = [
+        {
+            "kind": "ROUND",
+            "at": item.observed_at,
+            "by": item.staff_user,
+            "notes": item.notes,
+            "previous_status": None,
+            "new_status": None,
+        }
+        for item in hospitalization.round_observations.select_related("staff_user")
+    ] + [
+        {
+            "kind": "STATUS",
+            "at": item.changed_at,
+            "by": item.changed_by,
+            "notes": "",
+            "previous_status": item.previous_status or None,
+            "new_status": item.new_status,
+        }
+        for item in hospitalization.status_changes.select_related("changed_by")
+    ]
+    return sorted(events, key=lambda event: event["at"], reverse=True)
