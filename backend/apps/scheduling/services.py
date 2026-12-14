@@ -57,11 +57,35 @@ def _check_veterinarian(user: User) -> None:
 # --- Horario semanal (FR_37) --------------------------------------------------------------
 
 
+def _check_schedule_overlap(
+    *, veterinarian: User, day_of_week: int, start_time: time, end_time: time, exclude_id=None
+) -> None:
+    """Un veterinario no puede tener dos bloques que se solapen el mismo día."""
+    clash = VeterinarianSchedule.objects.filter(
+        veterinarian=veterinarian,
+        day_of_week=day_of_week,
+        start_time__lt=end_time,
+        end_time__gt=start_time,
+    )
+    if exclude_id is not None:
+        clash = clash.exclude(pk=exclude_id)
+    if clash.exists():
+        raise BusinessRuleError(
+            "El bloque se solapa con otro horario del mismo veterinario ese día."
+        )
+
+
 @transaction.atomic
 def create_schedule(
     *, veterinarian: User, day_of_week: int, start_time: time, end_time: time
 ) -> VeterinarianSchedule:
     _check_veterinarian(veterinarian)
+    _check_schedule_overlap(
+        veterinarian=veterinarian,
+        day_of_week=day_of_week,
+        start_time=start_time,
+        end_time=end_time,
+    )
     return VeterinarianSchedule.objects.create(
         veterinarian=veterinarian,
         day_of_week=day_of_week,
@@ -74,6 +98,13 @@ def create_schedule(
 def update_schedule(schedule: VeterinarianSchedule, **data) -> VeterinarianSchedule:
     if "veterinarian" in data:
         _check_veterinarian(data["veterinarian"])
+    _check_schedule_overlap(
+        veterinarian=data.get("veterinarian", schedule.veterinarian),
+        day_of_week=data.get("day_of_week", schedule.day_of_week),
+        start_time=data.get("start_time", schedule.start_time),
+        end_time=data.get("end_time", schedule.end_time),
+        exclude_id=schedule.pk,
+    )
     for field, value in data.items():
         setattr(schedule, field, value)
     if data:

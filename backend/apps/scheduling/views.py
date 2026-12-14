@@ -33,7 +33,16 @@ from .serializers import (
 )
 
 # El administrador define los horarios y las ausencias de cada veterinario (FR_37, US_ADMIN_03).
-ADMIN_ONLY = [HasRole(RoleName.ADMINISTRATOR)]
+# El administrador define horarios y ausencias (FR_37); la recepción los consulta para
+# ubicar las citas en la agenda del día.
+AGENDA_READ_PERMISSIONS = {
+    "list": [RoleName.ADMINISTRATOR, RoleName.RECEPTIONIST],
+    "retrieve": [RoleName.ADMINISTRATOR, RoleName.RECEPTIONIST],
+    "create": [RoleName.ADMINISTRATOR],
+    "update": [RoleName.ADMINISTRATOR],
+    "partial_update": [RoleName.ADMINISTRATOR],
+    "destroy": [RoleName.ADMINISTRATOR],
+}
 
 # El propietario y la recepción ven las franjas disponibles para citar (FR_38).
 SLOT_ROLES = (RoleName.OWNER, RoleName.RECEPTIONIST)
@@ -109,9 +118,10 @@ class VeterinarianScheduleViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Horario semanal de cada veterinario (FR_37). Solo administradores."""
+    """Horario semanal de cada veterinario (FR_37). Lo define el administrador; recepción lo ve."""
 
-    permission_classes = ADMIN_ONLY
+    permission_classes = [RoleActionPermission]
+    role_permissions = AGENDA_READ_PERMISSIONS
     serializer_class = VeterinarianScheduleSerializer
 
     def get_queryset(self):
@@ -155,7 +165,8 @@ class VeterinarianTimeOffViewSet(
 ):
     """Ausencias de cada veterinario; fuera de ellas no se ofrecen franjas (FR_37, BR_18)."""
 
-    permission_classes = ADMIN_ONLY
+    permission_classes = [RoleActionPermission]
+    role_permissions = AGENDA_READ_PERMISSIONS
     serializer_class = VeterinarianTimeOffSerializer
 
     def get_queryset(self):
