@@ -1,0 +1,19 @@
+# Imagen de producción del frontend (Railway, T46): compila con Vite y sirve con nginx.
+# nginx reenvía /api, /admin y /static a la API por la red privada, así el navegador usa un
+# solo dominio (sin CORS). La de desarrollo es Dockerfile.
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM nginx:1.27-alpine
+# API_UPSTREAM: dirección privada de la API. DNS_RESOLVER: el DNS de la red privada de Railway
+# (127.0.0.11 para probar con Docker en local).
+ENV PORT=8080 \
+    API_UPSTREAM=api.railway.internal:8000 \
+    DNS_RESOLVER=[fd12::10]
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
+EXPOSE 8080

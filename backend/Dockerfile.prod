@@ -1,0 +1,22 @@
+# Imagen de producción de la API (Railway, T46). La de desarrollo es Dockerfile.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DJANGO_SETTINGS_MODULE=config.settings.prod \
+    PORT=8000
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# collectstatic no usa la base de datos ni la clave real.
+RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
+
+EXPOSE 8000
+# [::] escucha en IPv4 e IPv6: la red privada de Railway usa IPv6.
+# Si DEMO_PASSWORD está definida, carga los datos de demostración (no hace nada si ya están).
+CMD ["sh", "-c", "python manage.py migrate --noinput && if [ -n \"$DEMO_PASSWORD\" ]; then python manage.py seed_demo; fi && exec gunicorn config.wsgi:application --bind [::]:${PORT} --workers ${WEB_CONCURRENCY:-2} --access-logfile -"]
