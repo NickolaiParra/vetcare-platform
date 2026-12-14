@@ -312,6 +312,17 @@ Rules:
 - Discharge needs a summary and a date not earlier than the admission (BR_26). A discharged hospitalization cannot be discharged again.
 - The ten initial cages (P-01 to P-06 in the dog ward, G-01 to G-04 in the cat and exotics ward) are created by migration `hospitalization/0002_seed_cages.py`. Adding cages or marking one out of service is done in the Django admin.
 
+## Demo data
+
+`docker compose exec api python manage.py seed_demo` fills the database for the demo and for manual testing (T13). Dates are relative to today, so the data always looks current.
+
+- Staff: `admin@`, `veterinario@`, `veterinaria2@`, `recepcion@` and `asistente@vetcare.local`, plus the portal account `propietario@vetcare.local` linked to the owner Laura Gómez (Max and Luna). Accounts that already exist are reused without touching their password or roles. New ones get `--password`, the `DEMO_PASSWORD` environment variable, or a random password printed at the end.
+- 8 owners with 12 pets of every species (one deceased), 3 rooms, Monday–Saturday schedules (8–12 and 14–18) for the two veterinarians that have none, and appointments in every status around today with no double booking.
+- 9 consultations (one corrected, so it has version 2), 6 applied vaccinations, supply consumption, and inventory from two suppliers with a lot about to expire, an expired lot and an item below its minimum, so the pharmacy alerts show up.
+- 3 hospitalized patients, one in each status.
+
+Running it again does nothing. `--reset` deletes only what it created (the owners in `OWNERS` with everything that belongs to them and the inventory of `SUPPLIERS`) and creates it again; staff accounts, schedules, rooms and cages are kept. The data lives in `apps/common/demo_seed.py` and is created through each module's services, so it follows the same business rules as the app.
+
 ## Frontend
 
 ```
