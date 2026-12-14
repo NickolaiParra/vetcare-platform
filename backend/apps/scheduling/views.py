@@ -9,7 +9,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
@@ -20,6 +20,7 @@ from apps.accounts.services import BusinessRuleError
 from . import services
 from .models import AppointmentStatus, ServiceType
 from .serializers import (
+    AppointmentListQuerySerializer,
     AppointmentRequestSerializer,
     AppointmentSerializer,
     AssignAppointmentSerializer,
@@ -73,7 +74,17 @@ STATUS_FILTER = OpenApiParameter(
 )
 
 
-def _business_error(exc: BusinessRuleError) -> ValidationError:
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "El recurso cambió mientras se procesaba la solicitud."
+    default_code = "conflict"
+
+
+def _business_error(exc: BusinessRuleError) -> APIException:
+    # Una carrera con otra recepción (la cita cambió de día durante la operación) no es una
+    # elección inválida: 409 con su propio código para que el cliente recargue y reintente.
+    if isinstance(exc, services.AppointmentChangedError):
+        return Conflict({"detail": str(exc), "code": "appointment_changed"})
     return ValidationError({"detail": str(exc), "code": "business_rule"})
 
 
@@ -223,7 +234,7 @@ def available_slots(request):
             "este listado para confirmar, reprogramar y cancelar solicitudes."
         ),
         parameters=[STATUS_FILTER],
-        responses={200: AppointmentSerializer, 403: ErrorSerializer},
+        responses={200: AppointmentSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
     ),
     retrieve=extend_schema(
         summary="Detalle de una cita",
@@ -237,20 +248,31 @@ def available_slots(request):
             "veterinario y el consultorio libre durante toda ella, sin doble reserva (BR_17)."
         ),
         request=ConfirmAppointmentSerializer,
-        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+        responses={
+            200: AppointmentSerializer,
+            400: ErrorSerializer,
+            404: ErrorSerializer,
+            409: ErrorSerializer,
+        },
     ),
     reschedule=extend_schema(
         summary="Reprogramar una cita a otra franja",
         description=(
-            "Cambia la franja de inicio de una cita pendiente o confirmada (FR_33); el fin se "
-            "recalcula con la duración del tipo de servicio, y veterinario y consultorio se "
-            "conservan. La nueva franja debe estar ofrecida para el veterinario actual (o para "
-            "cualquiera si aún no tiene) y el consultorio actual libre en ella, sin doble "
-            "reserva (BR_17). Para reasignar veterinario o consultorio sin cambiar la franja, "
-            "usa assign (FR_36)."
+            "Cambia la franja de inicio de una cita pendiente o confirmada (FR_33) y, si se "
+            "envían, su veterinario y/o consultorio en la misma operación (FR_36); el fin se "
+            "recalcula con la duración del tipo de servicio y lo que no se envía se conserva. "
+            "La nueva franja debe estar ofrecida para el veterinario resultante (o para "
+            "cualquiera si la cita no tiene) y el consultorio resultante libre en ella, sin "
+            "doble reserva (BR_17). Para reasignar sin cambiar la franja, usa assign. 409 "
+            "(appointment_changed) si otra recepción movió la cita mientras tanto."
         ),
         request=RescheduleAppointmentSerializer,
-        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+        responses={
+            200: AppointmentSerializer,
+            400: ErrorSerializer,
+            404: ErrorSerializer,
+            409: ErrorSerializer,
+        },
     ),
     assign=extend_schema(
         summary="Asignar o reasignar veterinario y consultorio",
@@ -262,7 +284,12 @@ def available_slots(request):
             "ofrecida y el consultorio nuevo debe estar libre en ella."
         ),
         request=AssignAppointmentSerializer,
-        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+        responses={
+            200: AppointmentSerializer,
+            400: ErrorSerializer,
+            404: ErrorSerializer,
+            409: ErrorSerializer,
+        },
     ),
     cancel=extend_schema(
         summary="Cancelar una cita",
@@ -270,7 +297,12 @@ def available_slots(request):
             "Cancela una cita pendiente o confirmada (FR_34); su franja vuelve a ofrecerse en "
             "available-slots (BR_20)."
         ),
-        responses={200: AppointmentSerializer, 400: ErrorSerializer, 404: ErrorSerializer},
+        responses={
+            200: AppointmentSerializer,
+            400: ErrorSerializer,
+            404: ErrorSerializer,
+            409: ErrorSerializer,
+        },
     ),
 )
 class AppointmentViewSet(
@@ -302,9 +334,13 @@ class AppointmentViewSet(
 
     def get_queryset(self):
         queryset = services.appointment_queryset()
-        status_param = self.request.query_params.get("status")
-        if status_param:
-            queryset = queryset.filter(status=status_param)
+        # El filtro es del listado; las acciones sobre una cita la buscan solo por id.
+        if self.action == "list":
+            query = AppointmentListQuerySerializer(data=self.request.query_params)
+            query.is_valid(raise_exception=True)
+            status_filter = query.validated_data.get("status")
+            if status_filter:
+                queryset = queryset.filter(status=status_filter)
         return queryset
 
     def create(self, request):
@@ -336,8 +372,8 @@ class AppointmentViewSet(
 
     @action(detail=True, methods=["post"])
     def reschedule(self, request, pk=None):
-        """Reprograma una cita a una nueva franja; veterinario y consultorio se conservan
-        (FR_33). Para reasignarlos sin cambiar la franja está assign (FR_36)."""
+        """Reprograma una cita a una nueva franja y, opcionalmente, le cambia veterinario y/o
+        consultorio en la misma operación (FR_33, FR_36)."""
         appointment = self.get_object()
         data = RescheduleAppointmentSerializer(data=request.data)
         data.is_valid(raise_exception=True)

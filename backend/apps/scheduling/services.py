@@ -572,14 +572,36 @@ def appointment_queryset():
     )
 
 
+class AppointmentChangedError(BusinessRuleError):
+    """Otra recepción movió la cita de día mientras se gestionaba: no es una elección inválida
+    sino una carrera, así que la vista la traduce a ``409`` con ``code: "appointment_changed"``
+    para que el cliente recargue la cita y reintente."""
+
+
+def _check_assignable_veterinarian(user: User) -> None:
+    """Solo se asigna a una cita una cuenta activa con rol de veterinario (FR_32, FR_36). Los
+    serializers ya filtran así; esto protege a quien llame al servicio directamente."""
+    if not user.is_active or not user.roles.filter(role_name=RoleName.VETERINARIAN).exists():
+        raise BusinessRuleError("Solo se puede asignar a la cita un veterinario activo.")
+
+
+def _check_pet_active(appointment: Appointment) -> None:
+    """Como al solicitarla (T25), solo se confirma o reprograma la cita de una mascota activa;
+    la de una mascota inactiva o fallecida solo se puede cancelar."""
+    if appointment.pet.status != PetStatus.ACTIVE:
+        raise BusinessRuleError("Esa mascota ya no está activa: su cita solo se puede cancelar.")
+
+
 def _lock_appointment(appointment_id, extra_days=()) -> Appointment:
     """Bloquea la fila de la cita (``select_for_update``) junto con ``lock_agenda`` del día (o
     días) que ocupa, tomados en orden de fecha para no interbloquearse.
 
     El día se lee sin bloqueo para saber qué bloquear; si la cita cambió de día entre esa
-    lectura y el bloqueo de fila (otro recepcionista la reprogramó y confirmó), se rechaza
-    pidiendo reintentar: volver a tomar los bloqueos de día dentro de la misma transacción los
-    tomaría en otro orden y podría producir interbloqueo (deadlock)."""
+    lectura y el bloqueo de fila (otro recepcionista la reprogramó y confirmó), se rechaza con
+    ``AppointmentChangedError`` pidiendo reintentar: volver a tomar los bloqueos de día dentro
+    de la misma transacción los tomaría en otro orden y podría producir interbloqueo
+    (deadlock). Un cambio dentro del mismo día no necesita esta comprobación: el bloqueo de ese
+    día ya lo cubre, y las validaciones posteriores leen la fila ya bloqueada."""
     day = timezone.localtime(
         Appointment.objects.values_list("scheduled_start", flat=True).get(pk=appointment_id)
     ).date()
@@ -588,7 +610,7 @@ def _lock_appointment(appointment_id, extra_days=()) -> Appointment:
         lock_agenda(locked_day)
     appointment = Appointment.objects.select_for_update().get(pk=appointment_id)
     if timezone.localtime(appointment.scheduled_start).date() not in locked_days:
-        raise BusinessRuleError(
+        raise AppointmentChangedError(
             "La cita cambió de franja mientras la gestionabas; inténtalo de nuevo."
         )
     return appointment
@@ -646,10 +668,11 @@ def confirm_appointment(*, appointment_id, veterinarian: User, room: Room) -> Ap
     estar libre durante toda la franja (``free_rooms``: sin citas y no en mantenimiento).
     Se toman ``lock_agenda`` del día y ``select_for_update`` de la fila (``_lock_appointment``);
     la restricción de exclusión de la base (BR_17) es la red de seguridad."""
-    _check_veterinarian(veterinarian)
+    _check_assignable_veterinarian(veterinarian)
     appointment = _lock_appointment(appointment_id)
     if appointment.status != AppointmentStatus.PENDING:
         raise BusinessRuleError("Solo se pueden confirmar solicitudes pendientes.")
+    _check_pet_active(appointment)
     start, end = appointment.scheduled_start, appointment.scheduled_end
     _check_pet_free(appointment, start, end)
     _validate_slot_for(appointment, start, end, veterinarian)
@@ -671,7 +694,8 @@ def assign_appointment(
 ) -> Appointment:
     """FR_36, BR_17: la recepción asigna o reasigna veterinario y/o consultorio de una cita
     pendiente o confirmada sin cambiar su franja (p. ej. cuando un consultorio entra en
-    mantenimiento o un veterinario toma una ausencia). El estado no cambia.
+    mantenimiento o un veterinario toma una ausencia). El estado no cambia. Para mover la cita
+    y reasignar a la vez está ``reschedule`` con ``veterinarian`` / ``room``.
 
     Solo se revalida lo que cambia: si cambia el veterinario, la franja actual debe estar
     ofrecida para él (``_validate_slot_for``); si cambia el consultorio, este debe estar libre
@@ -691,7 +715,7 @@ def assign_appointment(
     if veterinarian is None and room is None:
         raise BusinessRuleError("Indica el veterinario o el consultorio a asignar.")
     if veterinarian is not None:
-        _check_veterinarian(veterinarian)
+        _check_assignable_veterinarian(veterinarian)
     appointment = _lock_appointment(appointment_id)
     if appointment.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
         raise BusinessRuleError("Solo se pueden reasignar citas pendientes o confirmadas.")
@@ -716,32 +740,53 @@ def assign_appointment(
 
 
 @transaction.atomic
-def reschedule_appointment(*, appointment_id, scheduled_start: datetime) -> Appointment:
-    """FR_33, BR_17, BR_20: la recepción reprograma una cita pendiente o confirmada a una nueva
-    franja; el fin se recalcula con la duración del tipo de servicio, y veterinario,
-    consultorio, mascota y estado se conservan (para cambiar veterinario o consultorio sin
-    tocar la franja está ``assign``, FR_36).
+def reschedule_appointment(
+    *,
+    appointment_id,
+    scheduled_start: datetime,
+    veterinarian: User | None = None,
+    room: Room | None = None,
+) -> Appointment:
+    """FR_33, FR_36, BR_17, BR_20: la recepción reprograma una cita pendiente o confirmada a
+    una nueva franja (obligatoria) y, si los envía, le cambia veterinario y/o consultorio en la
+    misma operación. El fin se recalcula con la duración del tipo de servicio; mascota y estado
+    se conservan, y lo que no se envía también (para cambiar solo veterinario o consultorio sin
+    mover la franja está ``assign``).
 
-    Como cambia la franja se revalida todo lo que depende de ella, con la propia cita excluida
-    del cálculo: la mascota no debe tener otra cita solapada, la nueva franja debe estar
-    ofrecida para el veterinario actual (o para cualquier veterinario si aún no tiene) y el
-    consultorio actual debe seguir libre en ella (``_validate_slot_for`` / ``_validate_room``).
-    Bloqueos: ``_lock_appointment`` con el día actual y el nuevo; la restricción de exclusión
-    (BR_17) es la red de seguridad."""
+    Mover y reasignar a la vez evita un callejón sin salida de hacerlo en dos llamadas: si el
+    consultorio actual está ocupado en la nueva franja y el nuevo lo está en la actual, ni
+    ``reschedule`` sola ni ``assign`` sola pasan, aunque «nueva franja + nuevo consultorio» sí
+    es válida (igual con el veterinario).
+
+    Como cambia la franja se revalida todo lo que depende de ella contra el veterinario y el
+    consultorio resultantes, con la propia cita excluida del cálculo: la mascota debe seguir
+    activa y sin otra cita solapada, la nueva franja debe estar ofrecida para el veterinario
+    resultante (o para cualquiera si la cita no tiene) y el consultorio resultante debe estar
+    libre en ella (``_validate_slot_for`` / ``_validate_room``). Bloqueos: ``_lock_appointment``
+    con el día actual y el nuevo; la restricción de exclusión (BR_17) es la red de seguridad."""
+    if veterinarian is not None:
+        _check_assignable_veterinarian(veterinarian)
     new_day = timezone.localtime(scheduled_start).date()
     appointment = _lock_appointment(appointment_id, extra_days={new_day})
     if appointment.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
         raise BusinessRuleError("Solo se pueden reprogramar citas pendientes o confirmadas.")
+    _check_pet_active(appointment)
     start = scheduled_start
     end = scheduled_start + slot_duration_for(appointment.service_type)
+    target_vet = veterinarian if veterinarian is not None else appointment.veterinarian
+    target_room = room if room is not None else appointment.room
     _check_pet_free(appointment, start, end)
-    _validate_slot_for(appointment, start, end, appointment.veterinarian)
-    _validate_room(appointment, appointment.room, start, end)
-    appointment.scheduled_start = scheduled_start
+    _validate_slot_for(appointment, start, end, target_vet)
+    _validate_room(appointment, target_room, start, end)
+    appointment.scheduled_start = start
     appointment.scheduled_end = end
+    appointment.veterinarian = target_vet
+    appointment.room = target_room
     try:
         with transaction.atomic():
-            appointment.save(update_fields=["scheduled_start", "scheduled_end"])
+            appointment.save(
+                update_fields=["scheduled_start", "scheduled_end", "veterinarian", "room"]
+            )
     except IntegrityError as exc:
         raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
     return appointment
