@@ -64,6 +64,7 @@ Each backend app follows the same layers: `views.py` (endpoints) → `serializer
 cp .env.example .env
 docker compose up --build
 docker compose exec api python manage.py createsuperuser
+docker compose exec api python manage.py seed_demo   # optional: demo data
 ```
 
 - Frontend: http://localhost:5173
