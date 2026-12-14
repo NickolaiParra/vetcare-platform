@@ -6,10 +6,18 @@ from rest_framework import serializers
 from apps.accounts.models import RoleName, User
 from apps.clients.models import Pet
 
-from .models import Appointment, ServiceType, VeterinarianSchedule, VeterinarianTimeOff
+from .models import (
+    Appointment,
+    AppointmentStatus,
+    Room,
+    ServiceType,
+    VeterinarianSchedule,
+    VeterinarianTimeOff,
+)
 
 APPOINTMENT_ERROR = {"does_not_exist": "No hay ninguna cita con ese id."}
 PET_ERROR = {"does_not_exist": "No hay ninguna mascota con ese id."}
+ROOM_ERROR = {"does_not_exist": "No hay ningún consultorio con ese id."}
 
 
 def veterinarian_queryset():
@@ -181,3 +189,59 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+def assignable_veterinarian_field(**kwargs):
+    """Veterinario que la recepción asigna a una cita (FR_32, FR_36): solo activos, porque un
+    inactivo no puede atenderla."""
+    return serializers.PrimaryKeyRelatedField(
+        queryset=veterinarian_queryset().filter(is_active=True),
+        error_messages=VETERINARIAN_ERROR,
+        **kwargs,
+    )
+
+
+def room_field(**kwargs):
+    """Consultorio que la recepción asigna a una cita (FR_36)."""
+    return serializers.PrimaryKeyRelatedField(
+        queryset=Room.objects.all(), error_messages=ROOM_ERROR, **kwargs
+    )
+
+
+class AppointmentListQuerySerializer(serializers.Serializer):
+    """Filtros del listado de citas de la recepción. Un estado que no existe es un 400, no un
+    listado vacío que parezca «no hay citas»."""
+
+    status = serializers.ChoiceField(choices=AppointmentStatus.choices, required=False)
+
+
+class ConfirmAppointmentSerializer(serializers.Serializer):
+    """Confirmación de una solicitud pendiente (FR_32, FR_36, US_RECEPTIONIST_02): el
+    veterinario y el consultorio que la recepción le asigna a la cita."""
+
+    veterinarian = assignable_veterinarian_field()
+    room = room_field()
+
+
+class RescheduleAppointmentSerializer(serializers.Serializer):
+    """Reprogramación (FR_33): la nueva franja de inicio, obligatoria, y opcionalmente un nuevo
+    veterinario y/o consultorio para la nueva franja (FR_36), validados juntos en la misma
+    operación. La duración sale del tipo de servicio de la cita, que no cambia; lo que no se
+    envía se conserva. Para reasignar sin cambiar la franja está ``assign``."""
+
+    scheduled_start = serializers.DateTimeField()
+    veterinarian = assignable_veterinarian_field(required=False)
+    room = room_field(required=False)
+
+
+class AssignAppointmentSerializer(serializers.Serializer):
+    """Asignación de veterinario y/o consultorio sin cambiar la franja (FR_36): al menos uno
+    de los dos es obligatorio. El estado de la cita no cambia."""
+
+    veterinarian = assignable_veterinarian_field(required=False)
+    room = room_field(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Indica el veterinario o el consultorio a asignar.")
+        return attrs
