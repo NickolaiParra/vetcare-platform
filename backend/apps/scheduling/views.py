@@ -73,6 +73,13 @@ STATUS_FILTER = OpenApiParameter(
     description="Filtra las citas por estado (p. ej. PENDING para las solicitudes por confirmar).",
 )
 
+APPOINTMENT_DATE_FILTER = OpenApiParameter(
+    "date",
+    OpenApiTypes.DATE,
+    description="Solo las citas que empiezan ese día (hora local de la clínica), en formato "
+    "AAAA-MM-DD: la agenda diaria de la recepción.",
+)
+
 
 class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
@@ -231,9 +238,10 @@ def available_slots(request):
         summary="Listar citas",
         description=(
             "Citas de la clínica, con la más próxima primero (FR_32–FR_34). La recepción usa "
-            "este listado para confirmar, reprogramar y cancelar solicitudes."
+            "este listado para confirmar, reprogramar y cancelar solicitudes, y con date arma "
+            "la agenda del día (T27)."
         ),
-        parameters=[STATUS_FILTER],
+        parameters=[STATUS_FILTER, APPOINTMENT_DATE_FILTER],
         responses={200: AppointmentSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
     ),
     mine=extend_schema(
@@ -243,7 +251,7 @@ def available_slots(request):
             "el portal para ver el estado de las solicitudes (FR_30); T43 (FR_39, FR_40) "
             "reutilizará esta acción."
         ),
-        parameters=[STATUS_FILTER],
+        parameters=[STATUS_FILTER, APPOINTMENT_DATE_FILTER],
         responses={200: AppointmentSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
     ),
     retrieve=extend_schema(
@@ -344,22 +352,23 @@ class AppointmentViewSet(
     serializer_class = AppointmentSerializer
 
     def get_queryset(self):
-        queryset = services.appointment_queryset()
-        # El filtro es de los listados; las acciones sobre una cita la buscan solo por id.
-        if self.action in ("list", "mine"):
-            query = AppointmentListQuerySerializer(data=self.request.query_params)
-            query.is_valid(raise_exception=True)
-            status_filter = query.validated_data.get("status")
-            if status_filter:
-                queryset = queryset.filter(status=status_filter)
-            if self.action == "mine":
-                owner = getattr(self.request.user, "owner_profile", None)
-                if owner is None:
-                    raise _business_error(
-                        BusinessRuleError("Tu cuenta no tiene una ficha de propietario vinculada.")
-                    )
-                queryset = queryset.filter(owner=owner)
-        return queryset
+        # Los filtros son de los listados; las acciones sobre una cita la buscan solo por id.
+        if self.action not in ("list", "mine"):
+            return services.appointment_queryset()
+        query = AppointmentListQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        owner = None
+        if self.action == "mine":
+            owner = getattr(self.request.user, "owner_profile", None)
+            if owner is None:
+                raise _business_error(
+                    BusinessRuleError("Tu cuenta no tiene una ficha de propietario vinculada.")
+                )
+        return services.appointment_queryset(
+            status=query.validated_data.get("status"),
+            day=query.validated_data.get("date"),
+            owner=owner,
+        )
 
     def create(self, request):
         data = AppointmentRequestSerializer(data=request.data, context={"request": request})

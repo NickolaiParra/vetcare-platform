@@ -12,7 +12,7 @@ import { Button } from '../../components/Button'
 import { Alert } from '../../components/Feedback'
 import { Form, Select, TextField } from '../../components/Form'
 import { Modal } from '../../components/Modal'
-import { toLocalInputValue } from './format'
+import { toLocalInputValue, veterinarianOptions } from './format'
 import { schedulingQueryKeys } from './hooks'
 
 type Errors = Partial<Record<keyof TimeOffInput, string>>
@@ -86,10 +86,10 @@ export function TimeOffFormModal({ vets, timeOff, onClose, onSaved }: Props) {
         <Select
           label="Veterinario"
           placeholder="Elige un veterinario"
-          options={vets.map((vet) => ({
-            value: vet.id,
-            label: `${vet.first_name} ${vet.last_name}`,
-          }))}
+          options={veterinarianOptions(
+            vets,
+            timeOff && { id: timeOff.veterinarian, name: timeOff.veterinarian_name },
+          )}
           value={input.veterinarian}
           onChange={(event) => set('veterinarian', event.target.value)}
           error={errors.veterinarian}

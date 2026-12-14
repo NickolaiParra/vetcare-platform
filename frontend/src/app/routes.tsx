@@ -59,7 +59,8 @@ export const STAFF_ROUTES: AppRoute[] = [
     path: '/agenda',
     label: 'Agenda',
     icon: 'calendar',
-    // La gestión de citas es de la recepción (FR_32–FR_36); el veterinario ve sus citas en su módulo.
+    // La gestión de citas es de la recepción (FR_32–FR_36, US_RECEPTIONIST_02): la API de citas
+    // solo le permite a ella listarlas y gestionarlas, así que el veterinario no entra aquí.
     roles: [RECEPTIONIST],
     element: <AgendaPage />,
   },

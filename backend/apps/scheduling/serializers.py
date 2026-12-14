@@ -218,10 +218,12 @@ def room_field(**kwargs):
 
 
 class AppointmentListQuerySerializer(serializers.Serializer):
-    """Filtros del listado de citas de la recepción. Un estado que no existe es un 400, no un
-    listado vacío que parezca «no hay citas»."""
+    """Filtros de los listados de citas (recepción y Mis citas). Un estado o una fecha que no
+    existen son un 400, no un listado vacío que parezca «no hay citas»."""
 
     status = serializers.ChoiceField(choices=AppointmentStatus.choices, required=False)
+    # Día de inicio en hora local de la clínica: la agenda diaria de la recepción (T27).
+    date = serializers.DateField(required=False)
 
 
 class ConfirmAppointmentSerializer(serializers.Serializer):

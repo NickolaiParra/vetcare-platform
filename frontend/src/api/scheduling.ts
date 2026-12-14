@@ -113,50 +113,37 @@ const SCHEDULES = '/scheduling/schedules/'
 const TIME_OFF = '/scheduling/time-off/'
 const SLOTS = '/scheduling/available-slots/'
 
+/** Quita los filtros vacíos para no mandarlos como `?status=`. */
+const cleanParams = (filters: object) =>
+  Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '' && value != null))
+
+/** Recorre la paginación de la API (20 por página) hasta juntar todos los registros. */
+export async function fetchAllPages<T>(fetcher: (page: number) => Promise<Page<T>>): Promise<T[]> {
+  const all: T[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await fetcher(page)
+    all.push(...result.results)
+    if (!result.next) return all
+  }
+}
+
 export interface AppointmentFilters {
   status?: AppointmentStatus | ''
+  /** Día de inicio "AAAA-MM-DD" en hora de la clínica: la agenda diaria de la recepción. */
+  date?: string
   page?: number
 }
 
-export async function listAppointments(filters: AppointmentFilters): Promise<Page<Appointment>> {
-  const params = Object.fromEntries(
-    Object.entries(filters).filter(([, value]) => value !== '' && value != null),
-  )
-  const { data } = await api.get<Page<Appointment>>(APPOINTMENTS, { params })
+/** Citas de la clínica (recepción), la más próxima primero. */
+export async function listAppointments(filters: AppointmentFilters = {}): Promise<Page<Appointment>> {
+  const { data } = await api.get<Page<Appointment>>(APPOINTMENTS, { params: cleanParams(filters) })
   return data
-}
-
-/** Todas las citas (recorre la paginación): la agenda diaria filtra por fecha en el cliente. */
-export async function listAllAppointments(): Promise<Appointment[]> {
-  const all: Appointment[] = []
-  let page = 1
-  for (;;) {
-    const result = await listAppointments({ page })
-    all.push(...result.results)
-    if (!result.next) return all
-    page += 1
-  }
 }
 
 /** Mis citas: las del propietario en sesión (portal). */
 export async function listMyAppointments(filters: AppointmentFilters = {}): Promise<Page<Appointment>> {
-  const params = Object.fromEntries(
-    Object.entries(filters).filter(([, value]) => value !== '' && value != null),
-  )
-  const { data } = await api.get<Page<Appointment>>(`${APPOINTMENTS}mine/`, { params })
+  const { data } = await api.get<Page<Appointment>>(`${APPOINTMENTS}mine/`, { params: cleanParams(filters) })
   return data
-}
-
-/** Todas mis citas como propietario, recorriendo la paginación. */
-export async function listAllMyAppointments(): Promise<Appointment[]> {
-  const all: Appointment[] = []
-  let page = 1
-  for (;;) {
-    const result = await listMyAppointments({ page })
-    all.push(...result.results)
-    if (!result.next) return all
-    page += 1
-  }
 }
 
 /** Solicitud de cita en línea del propietario (FR_30, US_OWNER_01); queda PENDING (BR_16). */
@@ -208,10 +195,7 @@ export interface SlotsQuery {
 
 /** Franjas disponibles de un día (FR_38, BR_18). La recepción recibe además los consultorios. */
 export async function getAvailableSlots(query: SlotsQuery): Promise<AvailableSlots> {
-  const params = Object.fromEntries(
-    Object.entries(query).filter(([, value]) => value !== '' && value != null),
-  )
-  const { data } = await api.get<AvailableSlots>(SLOTS, { params })
+  const { data } = await api.get<AvailableSlots>(SLOTS, { params: cleanParams(query) })
   return data
 }
 
@@ -221,10 +205,7 @@ export interface CollectionFilters {
 }
 
 export async function listSchedules(filters: CollectionFilters = {}): Promise<Page<VeterinarianSchedule>> {
-  const params = Object.fromEntries(
-    Object.entries(filters).filter(([, value]) => value !== '' && value != null),
-  )
-  const { data } = await api.get<Page<VeterinarianSchedule>>(SCHEDULES, { params })
+  const { data } = await api.get<Page<VeterinarianSchedule>>(SCHEDULES, { params: cleanParams(filters) })
   return data
 }
 
@@ -243,10 +224,7 @@ export async function deleteSchedule(id: string): Promise<void> {
 }
 
 export async function listTimeOff(filters: CollectionFilters = {}): Promise<Page<VeterinarianTimeOff>> {
-  const params = Object.fromEntries(
-    Object.entries(filters).filter(([, value]) => value !== '' && value != null),
-  )
-  const { data } = await api.get<Page<VeterinarianTimeOff>>(TIME_OFF, { params })
+  const { data } = await api.get<Page<VeterinarianTimeOff>>(TIME_OFF, { params: cleanParams(filters) })
   return data
 }
 

@@ -21,7 +21,7 @@ export function OwnerHomePage() {
         }
         subtitle="Consulta a tus mascotas y sus citas en la clínica."
         actions={
-          <Button icon="plus" onClick={() => navigate('/portal/citas')}>
+          <Button icon="plus" onClick={() => navigate('/portal/citas/nueva')}>
             Solicitar cita
           </Button>
         }

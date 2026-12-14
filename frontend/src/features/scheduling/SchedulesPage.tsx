@@ -1,7 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { apiErrorMessage } from '../../api/client'
-import { DAY_NAMES, deleteSchedule, deleteTimeOff, type VeterinarianSchedule, type VeterinarianTimeOff } from '../../api/scheduling'
+import {
+  DAY_NAMES,
+  deleteSchedule,
+  deleteTimeOff,
+  type VeterinarianSchedule,
+  type VeterinarianTimeOff,
+} from '../../api/scheduling'
 import { Button } from '../../components/Button'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Alert, Card, Spinner } from '../../components/Feedback'
@@ -9,8 +15,8 @@ import { Select } from '../../components/Form'
 import { Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
 import { formatDateTime } from '../clients/format'
-import { formatTime } from './format'
-import { useSchedules, useTimeOff, useVeterinarians, schedulingQueryKeys } from './hooks'
+import { formatTime, veterinarianOptions } from './format'
+import { schedulingQueryKeys, useSchedules, useTimeOff, useVeterinarians } from './hooks'
 import { ScheduleFormModal } from './ScheduleFormModal'
 import { TimeOffFormModal } from './TimeOffFormModal'
 
@@ -21,6 +27,8 @@ type Dialog =
   | { kind: 'delete-time-off'; timeOff: VeterinarianTimeOff }
   | null
 
+type DeleteTarget = Extract<NonNullable<Dialog>, { kind: 'delete-schedule' | 'delete-time-off' }>
+
 /**
  * Horarios semanales y ausencias de los veterinarios (FR_37, US_ADMIN_03).
  * Solo dentro de estos horarios, y fuera de las ausencias, se ofrecen franjas (BR_18).
@@ -29,38 +37,50 @@ export function SchedulesPage() {
   const queryClient = useQueryClient()
   const vets = useVeterinarians()
   const [vetFilter, setVetFilter] = useState('')
-  const schedules = useSchedules(vetFilter ? { veterinarian: vetFilter } : {})
-  const timeOff = useTimeOff(vetFilter ? { veterinarian: vetFilter } : {})
+  const filters = vetFilter ? { veterinarian: vetFilter } : {}
+  const schedules = useSchedules(filters)
+  const timeOff = useTimeOff(filters)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  // La API los ordena por id de veterinario; aquí, por nombre, día y hora.
+  const sortedSchedules = useMemo(
+    () =>
+      [...(schedules.data ?? [])].sort(
+        (a, b) =>
+          a.veterinarian_name.localeCompare(b.veterinarian_name, 'es') ||
+          a.day_of_week - b.day_of_week ||
+          a.start_time.localeCompare(b.start_time),
+      ),
+    [schedules.data],
+  )
+
   const remove = useMutation({
-    mutationFn: (target: NonNullable<Dialog>) =>
-      target.kind === 'delete-schedule'
-        ? deleteSchedule(target.schedule.id)
-        : deleteTimeOff(target.timeOff.id),
-    onSuccess: () => {
+    mutationFn: (target: DeleteTarget) =>
+      target.kind === 'delete-schedule' ? deleteSchedule(target.schedule.id) : deleteTimeOff(target.timeOff.id),
+    onSuccess: (_, target) => {
       queryClient.invalidateQueries({ queryKey: schedulingQueryKeys.all })
       setDialog(null)
-      setNotice('Registro eliminado. Las franjas se recalculan sin él.')
+      setNotice(
+        target.kind === 'delete-schedule'
+          ? 'Bloque de horario eliminado. Sus franjas dejan de ofrecerse.'
+          : 'Ausencia eliminada. Sus franjas vuelven a ofrecerse.',
+      )
     },
   })
 
-  if (vets.isPending || schedules.isPending || timeOff.isPending) return <Spinner />
-  if (vets.isError) return <Alert tone="error">{apiErrorMessage(vets.error)}</Alert>
+  const open = (next: NonNullable<Dialog>) => {
+    setNotice(null)
+    remove.reset()
+    setDialog(next)
+  }
 
-  const vetOptions = vets.data.map((vet) => ({
-    value: vet.id,
-    label: `${vet.first_name} ${vet.last_name}`,
-  }))
+  if (vets.isPending) return <Spinner />
+  if (vets.isError) return <Alert tone="error">{apiErrorMessage(vets.error)}</Alert>
 
   const scheduleColumns: Column<VeterinarianSchedule>[] = [
     { key: 'veterinarian_name', header: 'Veterinario' },
-    {
-      key: 'day_of_week',
-      header: 'Día',
-      render: (schedule) => DAY_NAMES[schedule.day_of_week],
-    },
+    { key: 'day_of_week', header: 'Día', render: (schedule) => DAY_NAMES[schedule.day_of_week] },
     {
       key: 'hours',
       header: 'Horario',
@@ -72,10 +92,10 @@ export function SchedulesPage() {
       align: 'right',
       render: (schedule) => (
         <div className="row-actions">
-          <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: 'schedule-form', schedule })}>
+          <Button size="sm" variant="secondary" onClick={() => open({ kind: 'schedule-form', schedule })}>
             Editar
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setDialog({ kind: 'delete-schedule', schedule })}>
+          <Button size="sm" variant="danger" onClick={() => open({ kind: 'delete-schedule', schedule })}>
             Eliminar
           </Button>
         </div>
@@ -94,10 +114,10 @@ export function SchedulesPage() {
       align: 'right',
       render: (period) => (
         <div className="row-actions">
-          <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: 'time-off-form', timeOff: period })}>
+          <Button size="sm" variant="secondary" onClick={() => open({ kind: 'time-off-form', timeOff: period })}>
             Editar
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setDialog({ kind: 'delete-time-off', timeOff: period })}>
+          <Button size="sm" variant="danger" onClick={() => open({ kind: 'delete-time-off', timeOff: period })}>
             Eliminar
           </Button>
         </div>
@@ -105,26 +125,19 @@ export function SchedulesPage() {
     },
   ]
 
+  const noVets = vets.data.length === 0
+
   return (
     <>
       <PageHeader
         title="Horarios"
-        subtitle="Horarios semanales y ausencias de los veterinarios. Solo dentro de ellos se ofrecen franjas para citas (FR_37, BR_18)."
+        subtitle="Horarios semanales y ausencias de los veterinarios. Solo dentro de sus horarios, y fuera de sus ausencias, se ofrecen horas para citas."
         actions={
           <>
-            <Button
-              icon="plus"
-              variant="secondary"
-              onClick={() => setDialog({ kind: 'schedule-form' })}
-              disabled={vets.data.length === 0}
-            >
+            <Button icon="plus" variant="secondary" onClick={() => open({ kind: 'schedule-form' })} disabled={noVets}>
               Nuevo horario
             </Button>
-            <Button
-              icon="plus"
-              onClick={() => setDialog({ kind: 'time-off-form' })}
-              disabled={vets.data.length === 0}
-            >
+            <Button icon="plus" onClick={() => open({ kind: 'time-off-form' })} disabled={noVets}>
               Nueva ausencia
             </Button>
           </>
@@ -136,9 +149,12 @@ export function SchedulesPage() {
           <Alert tone="success">{notice}</Alert>
         </div>
       )}
-      {remove.isError && (
+      {remove.isError && !dialog && <Alert tone="error">{apiErrorMessage(remove.error)}</Alert>}
+      {noVets && (
         <div className="page-notice">
-          <Alert tone="error">{apiErrorMessage(remove.error)}</Alert>
+          <Alert tone="info">
+            No hay veterinarios activos. Crea sus cuentas en Personal y roles para definirles horarios.
+          </Alert>
         </div>
       )}
 
@@ -147,40 +163,41 @@ export function SchedulesPage() {
           <Select
             label="Veterinario"
             placeholder="Todos"
-            options={vetOptions}
+            options={veterinarianOptions(vets.data)}
             value={vetFilter}
             onChange={(event) => setVetFilter(event.target.value)}
           />
         </div>
-        {schedules.isError || timeOff.isError ? (
-          <Alert tone="error">{apiErrorMessage(schedules.error ?? timeOff.error)}</Alert>
+      </Card>
+
+      <Card title={schedules.data ? `Horarios semanales (${schedules.data.length})` : 'Horarios semanales'}>
+        {schedules.isError ? (
+          <Alert tone="error">{apiErrorMessage(schedules.error)}</Alert>
         ) : (
-          <p className="muted">
-            {schedules.data.length} bloque(s) de horario y {timeOff.data.length} ausencia(s) registrado(s).
-          </p>
+          <DataTable
+            caption="Bloques de horario semanal por veterinario"
+            columns={scheduleColumns}
+            rows={sortedSchedules}
+            rowKey={(schedule) => schedule.id}
+            loading={schedules.isPending}
+            emptyMessage="No hay bloques de horario. Crea el primero con «Nuevo horario»."
+          />
         )}
       </Card>
 
-      <Card title="Horarios semanales">
-        <DataTable
-          caption="Bloques de horario semanal por veterinario"
-          columns={scheduleColumns}
-          rows={schedules.data}
-          rowKey={(schedule) => schedule.id}
-          loading={schedules.isPending}
-          emptyMessage="No hay bloques de horario. Crea el primero con «Nuevo horario»."
-        />
-      </Card>
-
-      <Card title="Ausencias">
-        <DataTable
-          caption="Ausencias de los veterinarios"
-          columns={timeOffColumns}
-          rows={timeOff.data}
-          rowKey={(period) => period.id}
-          loading={timeOff.isPending}
-          emptyMessage="No hay ausencias registradas."
-        />
+      <Card title={timeOff.data ? `Ausencias (${timeOff.data.length})` : 'Ausencias'}>
+        {timeOff.isError ? (
+          <Alert tone="error">{apiErrorMessage(timeOff.error)}</Alert>
+        ) : (
+          <DataTable
+            caption="Ausencias de los veterinarios"
+            columns={timeOffColumns}
+            rows={timeOff.data}
+            rowKey={(period) => period.id}
+            loading={timeOff.isPending}
+            emptyMessage="No hay ausencias registradas."
+          />
+        )}
       </Card>
 
       {dialog?.kind === 'schedule-form' && (
@@ -228,10 +245,11 @@ export function SchedulesPage() {
             </>
           }
         >
+          {remove.isError && <Alert tone="error">{apiErrorMessage(remove.error)}</Alert>}
           <p>
             {dialog.kind === 'delete-schedule'
-              ? `Se quitará el bloque del ${DAY_NAMES[dialog.schedule.day_of_week]} de ${dialog.schedule.veterinarian_name} (${formatTime(dialog.schedule.start_time)} – ${formatTime(dialog.schedule.end_time)}). Las franjas que dependían de él dejarán de ofrecerse.`
-              : `Se quitará la ausencia de ${dialog.timeOff.veterinarian_name} (${formatDateTime(dialog.timeOff.start_at)} – ${formatDateTime(dialog.timeOff.end_at)}). Sus franjas volverán a ofrecerse.`}
+              ? `Se quitará el bloque del ${DAY_NAMES[dialog.schedule.day_of_week]} de ${dialog.schedule.veterinarian_name} (${formatTime(dialog.schedule.start_time)} – ${formatTime(dialog.schedule.end_time)}). Las horas que dependían de él dejarán de ofrecerse.`
+              : `Se quitará la ausencia de ${dialog.timeOff.veterinarian_name} (${formatDateTime(dialog.timeOff.start_at)} – ${formatDateTime(dialog.timeOff.end_at)}). Sus horas volverán a ofrecerse.`}
           </p>
         </Modal>
       )}

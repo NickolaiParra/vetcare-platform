@@ -8,19 +8,34 @@ import { Alert, Card, Spinner } from '../../components/Feedback'
 import { Form, Select, TextArea, TextField } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
 import { useMyOwnerProfile } from '../clients/hooks'
-import { formatSlotHour, todayISODate } from './format'
-import { useAvailableSlots, schedulingQueryKeys } from './hooks'
+import { sameInstant, uniqueSlotTimes } from './appointment'
+import { todayISODate } from './format'
+import { schedulingQueryKeys, useAvailableSlots } from './hooks'
+import { SlotButtons } from './SlotButtons'
 
-type Errors = Partial<Record<'pet' | 'service_type' | 'slot', string>>
+type Errors = Partial<Record<'pet' | 'service_type' | 'slot' | 'initial_reason', string>>
 
 const SERVICE_OPTIONS = (Object.keys(SERVICE_TYPE_LABELS) as ServiceType[]).map((value) => ({
   value,
   label: SERVICE_TYPE_LABELS[value],
 }))
 
+/** Errores por campo de la API; `scheduled_start` se muestra en el selector de franja. */
+function fieldErrorsOf(error: unknown): Errors {
+  const fields = apiFieldErrors(error)
+  const found: Errors = {}
+  if (fields.pet) found.pet = fields.pet
+  if (fields.service_type) found.service_type = fields.service_type
+  if (fields.scheduled_start) found.slot = fields.scheduled_start
+  if (fields.initial_reason) found.initial_reason = fields.initial_reason
+  return found
+}
+
 /**
  * Solicitud de cita en línea del propietario (FR_30, US_OWNER_01): elige su mascota, el tipo de
- * servicio y una franja ofrecida; la cita queda PENDING hasta que la recepción la confirma (BR_16).
+ * servicio y una hora con algún veterinario libre; la cita queda PENDING hasta que la recepción
+ * la confirma y le asigna veterinario y consultorio (BR_16), así que aquí no se escoge
+ * veterinario.
  */
 export function RequestAppointmentPage() {
   const queryClient = useQueryClient()
@@ -28,7 +43,7 @@ export function RequestAppointmentPage() {
   const profile = useMyOwnerProfile()
   const [petId, setPetId] = useState('')
   const [serviceType, setServiceType] = useState<ServiceType | ''>('')
-  const [date, setDate] = useState(todayISODate())
+  const [date, setDate] = useState(todayISODate)
   const [slot, setSlot] = useState<AvailableSlot | null>(null)
   const [reason, setReason] = useState('')
   const [errors, setErrors] = useState<Errors>({})
@@ -40,33 +55,32 @@ export function RequestAppointmentPage() {
 
   const slots = useAvailableSlots(
     { date, service_type: serviceType || 'GENERAL_CONSULTATION' },
-    Boolean(date && serviceType),
+    Boolean(serviceType),
   )
-
-  const byVet = useMemo(() => {
-    const grouped = new Map<string, { name: string; slots: AvailableSlot[] }>()
-    for (const item of slots.data?.slots ?? []) {
-      const entry = grouped.get(item.veterinarian) ?? { name: item.veterinarian_name, slots: [] }
-      entry.slots.push(item)
-      grouped.set(item.veterinarian, entry)
-    }
-    return [...grouped.values()]
-  }, [slots.data])
+  const times = useMemo(() => uniqueSlotTimes(slots.data?.slots), [slots.data])
 
   const request = useMutation({
-    mutationFn: () =>
+    mutationFn: (chosen: AvailableSlot) =>
       createAppointment({
         pet: petId,
         service_type: serviceType as ServiceType,
-        scheduled_start: slot!.start,
+        scheduled_start: chosen.start,
         initial_reason: reason.trim(),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: schedulingQueryKeys.all })
-      // La nueva solicitud queda PENDING y aparece en el listado de Mis citas.
+      // La nueva solicitud queda PENDING y aparece en Mis citas.
       navigate('/portal/citas')
     },
-    onError: (error) => setErrors(apiFieldErrors(error)),
+    onError: (error) => {
+      const found = fieldErrorsOf(error)
+      setErrors(found)
+      // Si otra persona acaba de tomar la franja, se recalculan y hay que escoger otra.
+      if (Object.keys(found).length === 0) {
+        setSlot(null)
+        queryClient.invalidateQueries({ queryKey: schedulingQueryKeys.all })
+      }
+    },
   })
 
   const onSubmit = (event: FormEvent) => {
@@ -74,16 +88,16 @@ export function RequestAppointmentPage() {
     const found: Errors = {}
     if (!petId) found.pet = 'Elige la mascota.'
     if (!serviceType) found.service_type = 'Elige el tipo de servicio.'
-    if (!slot) found.slot = 'Elige una franja disponible.'
+    if (!slot) found.slot = 'Elige una hora disponible.'
     setErrors(found)
-    if (Object.keys(found).length === 0) request.mutate()
+    if (slot && Object.keys(found).length === 0) request.mutate(slot)
   }
 
   if (profile.isPending) return <Spinner />
   if (profile.isError) return <Alert tone="error">{apiErrorMessage(profile.error)}</Alert>
 
   const generalError =
-    request.isError && Object.keys(apiFieldErrors(request.error)).length === 0
+    request.isError && Object.keys(fieldErrorsOf(request.error)).length === 0
       ? apiErrorMessage(request.error)
       : null
 
@@ -91,7 +105,7 @@ export function RequestAppointmentPage() {
     <>
       <PageHeader
         title="Solicitar cita"
-        subtitle="Elige tu mascota, el tipo de servicio y una franja disponible. La recepción confirma la cita y asigna veterinario y consultorio."
+        subtitle="Elige tu mascota, el tipo de servicio y una hora disponible. La recepción confirma la cita y te asigna veterinario y consultorio."
       />
 
       <Card title="Nueva solicitud de cita">
@@ -134,54 +148,45 @@ export function RequestAppointmentPage() {
                   min={todayISODate()}
                   value={date}
                   onChange={(event) => {
+                    // El campo queda vacío mientras se escribe una fecha incompleta: se ignora.
+                    if (!event.target.value) return
                     setDate(event.target.value)
                     setSlot(null)
                   }}
                 />
               </div>
 
-              {serviceType && date && (
-                <fieldset className="field">
-                  <legend className="field-label">Franjas disponibles</legend>
-                  {slots.isPending ? (
-                    <Spinner label="Buscando franjas…" />
-                  ) : slots.isError ? (
-                    <Alert tone="error">{apiErrorMessage(slots.error)}</Alert>
-                  ) : byVet.length === 0 ? (
-                    <p className="muted">No hay franjas disponibles ese día. Prueba con otro día.</p>
-                  ) : (
-                    <div className="slot-groups">
-                      {byVet.map((group) => (
-                        <div key={group.name} className="slot-group">
-                          <span className="slot-vet">{group.name}</span>
-                          <div className="slot-grid">
-                            {group.slots.map((item) => (
-                              <button
-                                key={item.start}
-                                type="button"
-                                className={`slot-btn ${slot?.start === item.start && slot?.veterinarian === item.veterinarian ? 'slot-btn-selected' : ''}`}
-                                onClick={() => setSlot(item)}
-                              >
-                                {formatSlotHour(item.start)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {errors.slot && <p className="field-error">{errors.slot}</p>}
-                </fieldset>
-              )}
+              <fieldset className="field">
+                <legend className="field-label">Horas disponibles</legend>
+                {!serviceType ? (
+                  <p className="muted">Elige el tipo de servicio para ver las horas disponibles.</p>
+                ) : slots.isPending ? (
+                  <Spinner label="Buscando horas disponibles…" />
+                ) : slots.isError ? (
+                  <Alert tone="error">{apiErrorMessage(slots.error)}</Alert>
+                ) : times.length === 0 ? (
+                  <p className="muted">No hay horas disponibles ese día. Prueba con otro día.</p>
+                ) : (
+                  <div className="slot-groups">
+                    <SlotButtons
+                      slots={times}
+                      isSelected={(item) => slot !== null && sameInstant(slot.start, item.start)}
+                      onSelect={setSlot}
+                    />
+                  </div>
+                )}
+                {errors.slot && <p className="field-error">{errors.slot}</p>}
+              </fieldset>
 
               <TextArea
                 label="Motivo de la consulta (opcional)"
                 placeholder="Ej.: Ginny lleva dos días sin comer bien"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
+                error={errors.initial_reason}
                 rows={3}
               />
-              <Button type="submit" loading={request.isPending} disabled={!slot}>
+              <Button type="submit" loading={request.isPending}>
                 Solicitar cita
               </Button>
             </Form>

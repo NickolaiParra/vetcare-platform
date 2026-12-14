@@ -13,6 +13,7 @@ import { Button } from '../../components/Button'
 import { Alert } from '../../components/Feedback'
 import { Form, Select, TextField } from '../../components/Form'
 import { Modal } from '../../components/Modal'
+import { veterinarianOptions } from './format'
 import { schedulingQueryKeys } from './hooks'
 
 type Errors = Partial<Record<keyof ScheduleInput, string>>
@@ -88,10 +89,10 @@ export function ScheduleFormModal({ vets, schedule, onClose, onSaved }: Props) {
         <Select
           label="Veterinario"
           placeholder="Elige un veterinario"
-          options={vets.map((vet) => ({
-            value: vet.id,
-            label: `${vet.first_name} ${vet.last_name}`,
-          }))}
+          options={veterinarianOptions(
+            vets,
+            schedule && { id: schedule.veterinarian, name: schedule.veterinarian_name },
+          )}
           value={input.veterinarian}
           onChange={(event) => set('veterinarian', event.target.value)}
           error={errors.veterinarian}
@@ -103,6 +104,7 @@ export function ScheduleFormModal({ vets, schedule, onClose, onSaved }: Props) {
             options={DAY_OPTIONS}
             value={String(input.day_of_week)}
             onChange={(event) => set('day_of_week', Number(event.target.value))}
+            error={errors.day_of_week}
           />
           <TextField
             label="Desde"
@@ -120,8 +122,8 @@ export function ScheduleFormModal({ vets, schedule, onClose, onSaved }: Props) {
           />
         </div>
         <p className="field-hint">
-          Fuera de estos bloques no se ofrecen franjas para citas (BR_18). Un veterinario puede tener
-          varios bloques por día.
+          Fuera de estos bloques no se ofrecen horas para citas. Un veterinario puede tener varios
+          bloques por día.
         </p>
       </Form>
     </Modal>
