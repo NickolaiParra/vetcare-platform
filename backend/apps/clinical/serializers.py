@@ -8,16 +8,32 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.clients.models import Pet
-from apps.inventory.models import InventoryBatch, Vaccine
+from apps.inventory.models import InventoryBatch, InventoryItem, InventoryItemType, Vaccine
 
 from . import services, species_fields
-from .models import ConsultationRecord, Vaccination
+from .models import ConsultationRecord, Prescription, Vaccination
 
 # --- Entrada ---------------------------------------------------------------------------
 
 
+class PrescriptionWriteSerializer(serializers.Serializer):
+    """Un medicamento de la receta: qué se entrega y cómo se administra (FR_28)."""
+
+    item = serializers.PrimaryKeyRelatedField(
+        queryset=InventoryItem.objects.filter(
+            item_type=InventoryItemType.MEDICINE, is_active=True
+        ),
+        error_messages={"does_not_exist": "El medicamento no existe o no está activo."},
+    )
+    quantity = serializers.IntegerField(min_value=1, max_value=10_000)
+    dose = serializers.CharField(max_length=100)
+    frequency = serializers.CharField(max_length=100)
+    duration = serializers.CharField(max_length=100)
+    instructions = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class ConsultationWriteSerializer(serializers.Serializer):
-    """Entrada para abrir una consulta (FR_19, FR_20)."""
+    """Entrada para abrir una consulta (FR_19, FR_20), con su receta (FR_28)."""
 
     pet = serializers.PrimaryKeyRelatedField(
         queryset=Pet.objects.select_related("species"),
@@ -40,6 +56,19 @@ class ConsultationWriteSerializer(serializers.Serializer):
     species_details = serializers.JSONField(
         required=False, help_text="Campos de la especie: ver GET /api/clinical/consultation-form/."
     )
+    prescriptions = PrescriptionWriteSerializer(
+        many=True,
+        required=False,
+        help_text="Medicamentos recetados. Cada uno descuenta del inventario lo que se entrega.",
+    )
+
+    def validate_prescriptions(self, value):
+        items = [entry["item"].pk for entry in value]
+        if len(items) != len(set(items)):
+            raise serializers.ValidationError(
+                "Un medicamento aparece dos veces: deja una sola línea con la cantidad total."
+            )
+        return value
 
     def validate_consultation_date(self, value):
         if value > timezone.now():
@@ -75,6 +104,8 @@ class CorrectionSerializer(ConsultationWriteSerializer):
         super().__init__(*args, **kwargs)
         self.record = record
         del self.fields["pet"]
+        # La receta ya se entregó: una corrección no la cambia (BR_15).
+        del self.fields["prescriptions"]
         for field in self.fields.values():
             field.required = False
 
@@ -108,13 +139,34 @@ class VeterinarianSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PrescriptionSerializer(serializers.ModelSerializer):
+    """Salida: un medicamento de la receta (FR_28)."""
+
+    medicine = serializers.CharField(source="item.name")
+
+    class Meta:
+        model = Prescription
+        fields = [
+            "id",
+            "item",
+            "medicine",
+            "quantity",
+            "dose",
+            "frequency",
+            "duration",
+            "instructions",
+        ]
+        read_only_fields = fields
+
+
 class ConsultationSerializer(serializers.ModelSerializer):
-    """Salida: una versión de la consulta con todos sus datos (FR_21)."""
+    """Salida: una versión de la consulta con todos sus datos (FR_21) y su receta."""
 
     pet = PetSummarySerializer(read_only=True)
     veterinarian = VeterinarianSerializer(read_only=True)
     is_latest = serializers.SerializerMethodField()
     out_of_range = serializers.SerializerMethodField()
+    prescriptions = serializers.SerializerMethodField()
 
     class Meta:
         model = ConsultationRecord
@@ -137,8 +189,13 @@ class ConsultationSerializer(serializers.ModelSerializer):
             "evolution_notes",
             "surgical_history",
             "species_details",
+            "prescriptions",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(PrescriptionSerializer(many=True))
+    def get_prescriptions(self, record: ConsultationRecord) -> list:
+        return PrescriptionSerializer(services.prescriptions_of(record), many=True).data
 
     def get_is_latest(self, record: ConsultationRecord) -> bool:
         return services.is_latest(record)
@@ -323,6 +380,7 @@ class OwnerConsultationSerializer(serializers.ModelSerializer):
     vitales y las notas internas quedan para el personal clínico."""
 
     veterinarian = serializers.CharField(source="veterinarian.get_full_name")
+    prescriptions = serializers.SerializerMethodField()
 
     class Meta:
         model = ConsultationRecord
@@ -334,8 +392,13 @@ class OwnerConsultationSerializer(serializers.ModelSerializer):
             "weight",
             "diagnosis",
             "treatment",
+            "prescriptions",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(PrescriptionSerializer(many=True))
+    def get_prescriptions(self, record: ConsultationRecord) -> list:
+        return PrescriptionSerializer(services.prescriptions_of(record), many=True).data
 
 
 class OwnerVaccinationSerializer(serializers.ModelSerializer):

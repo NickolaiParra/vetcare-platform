@@ -3,7 +3,8 @@
 Las entradas clínicas no se borran. Una corrección se guarda como una versión nueva que
 apunta a la anterior (BR_11, NFR_21, NFR_22). Cada consulta o cambio de una historia queda
 en la bitácora con el usuario, la acción y la fecha (BR_12, NFR_20). Las vacunas aplicadas
-guardan su lote y la fecha de la próxima dosis (BR_14).
+guardan su lote y la fecha de la próxima dosis (BR_14). Los medicamentos recetados en una
+consulta descuentan del inventario lo que se entrega (FR_28, FR_29, BR_15).
 """
 
 import uuid
@@ -14,7 +15,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.clients.models import Pet
-from apps.inventory.models import InventoryBatch, Vaccine
+from apps.inventory.models import InventoryBatch, InventoryItem, Vaccine
 
 
 class ConsultationRecord(models.Model):
@@ -154,3 +155,51 @@ class Vaccination(models.Model):
 
     def __str__(self) -> str:
         return f"{self.pet.name} · {self.vaccine} · {self.administered_date:%Y-%m-%d}"
+
+
+class Prescription(models.Model):
+    """Medicamento recetado en una consulta, con lo que se entrega del inventario (FR_28).
+
+    Se registra al abrir la consulta (versión 1) y no se edita ni se borra: lo entregado ya
+    salió del stock (FR_29, BR_15). Las versiones que corrigen la consulta la heredan.
+    """
+
+    id = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False, db_column="prescription_id"
+    )
+    consultation = models.ForeignKey(
+        ConsultationRecord,
+        on_delete=models.PROTECT,
+        related_name="prescriptions",
+        db_column="consultation_record_id",
+    )
+    item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.PROTECT,
+        related_name="prescriptions",
+        db_column="inventory_item_id",
+    )
+    # Orden en la receta, para mostrarla como se escribió.
+    line = models.PositiveSmallIntegerField()
+    quantity = models.PositiveIntegerField(help_text="Unidades que se entregan del inventario.")
+    dose = models.CharField(max_length=100)
+    frequency = models.CharField(max_length=100)
+    duration = models.CharField(max_length=100)
+    instructions = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "prescription"
+        ordering = ["consultation", "line"]
+        verbose_name = "prescripción"
+        verbose_name_plural = "prescripciones"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["consultation", "line"], name="unique_prescription_line"
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0), name="prescription_quantity_positive"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.item.name} × {self.quantity}"

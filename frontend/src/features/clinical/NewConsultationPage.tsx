@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import axios from 'axios'
 import { useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
@@ -16,8 +17,18 @@ import {
 } from './consultation'
 import { ConsultationFields } from './ConsultationFields'
 import { clinicalQueryKeys, useConsultationForm } from './hooks'
+import { inventoryQueryKeys, useStockItems } from '../inventory/hooks'
+import {
+  prescriptionApiErrors,
+  toPrescriptionInput,
+  validatePrescriptions,
+  type PrescriptionDraft,
+  type PrescriptionErrors,
+} from './prescription'
+import { PrescriptionEditor } from './PrescriptionEditor'
 
-/** Nueva consulta: el formulario se arma según la especie del paciente (US_VET_01, FR_19, FR_20). */
+/** Nueva consulta: el formulario se arma según la especie del paciente (US_VET_01, FR_19, FR_20),
+ * con la receta que descuenta del inventario al guardar (US_VET_04, FR_28, FR_29). */
 export function NewConsultationPage() {
   const { petId = '' } = useParams()
   const navigate = useNavigate()
@@ -27,15 +38,31 @@ export function NewConsultationPage() {
   const [errors, setErrors] = useState<ConsultationErrors>({})
   const [speciesErrors, setSpeciesErrors] = useState<Record<string, string>>({})
   const [generalError, setGeneralError] = useState<string | null>(null)
+  const medicines = useStockItems('MEDICINE')
+  const [lines, setLines] = useState<PrescriptionDraft[]>([])
+  const [lineErrors, setLineErrors] = useState<PrescriptionErrors[]>([])
+  const [rxError, setRxError] = useState<string | null>(null)
 
   const save = useMutation({
-    mutationFn: () => openConsultation(petId, toConsultationInput(draft, form.data?.species_fields ?? [])),
+    mutationFn: () =>
+      openConsultation(
+        petId,
+        toConsultationInput(draft, form.data?.species_fields ?? []),
+        lines.map(toPrescriptionInput),
+      ),
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: clinicalQueryKeys.history(petId) })
+      queryClient.invalidateQueries({ queryKey: ['inventory'] })
       navigate(`/historias/consultas/${saved.id}`, { replace: true, state: { notice: 'La consulta quedó guardada.' } })
     },
     onError: (error) => {
       const parsed = consultationApiErrors(error)
+      const rx = prescriptionApiErrors(axios.isAxiosError(error) ? error.response?.data?.prescriptions : undefined)
+      delete (parsed.fields as Record<string, string>).prescriptions
+      setLineErrors(rx.lines)
+      setRxError(rx.general)
+      // Sin stock suficiente (otra persona usó el medicamento): se recargan las existencias.
+      queryClient.invalidateQueries({ queryKey: inventoryQueryKeys.stock('MEDICINE') })
       setErrors(parsed.fields)
       setSpeciesErrors(parsed.species)
       setGeneralError(parsed.general ?? (Object.keys(parsed.species).length ? 'Revisa los datos del examen.' : null))
@@ -55,10 +82,15 @@ export function NewConsultationPage() {
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     const found = validateConsultation(draft)
+    const foundLines = validatePrescriptions(lines, medicines.data ?? [])
     setErrors(found)
+    setLineErrors(foundLines)
+    setRxError(null)
     setSpeciesErrors({})
     setGeneralError(null)
-    if (Object.keys(found).length === 0) save.mutate()
+    const linesOk = foundLines.every((line) => Object.keys(line).length === 0)
+    if (Object.keys(found).length === 0 && linesOk) save.mutate()
+    else if (!linesOk) setGeneralError('Revisa la receta.')
   }
 
   const { pet } = form.data
@@ -80,6 +112,14 @@ export function NewConsultationPage() {
           onChange={setDraft}
           errors={errors}
           speciesErrors={speciesErrors}
+        />
+        <PrescriptionEditor
+          lines={lines}
+          onChange={setLines}
+          errors={lineErrors}
+          general={rxError}
+          stock={medicines.data}
+          loading={medicines.isPending}
         />
         <div className="page-actions">
           <Button variant="ghost" onClick={() => navigate(`/historias/mascota/${petId}`)}>

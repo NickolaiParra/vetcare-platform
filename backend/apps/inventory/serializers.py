@@ -10,6 +10,7 @@ from .models import (
     InventoryItemType,
     PurchaseReceipt,
     StockAlert,
+    StockConsumption,
     Supplier,
 )
 
@@ -161,7 +162,10 @@ class StockAlertSerializer(serializers.ModelSerializer):
 
 class InventoryDashboardSerializer(serializers.Serializer):
     low_stock_count = serializers.IntegerField()
-    expiration_count = serializers.IntegerField()
+    expired_count = serializers.IntegerField(help_text="Ítems con un lote vencido y con unidades.")
+    expiration_count = serializers.IntegerField(
+        help_text="Ítems con un lote que vence en los próximos 30 días."
+    )
     alerts = StockAlertSerializer(many=True)
 
 
@@ -188,3 +192,47 @@ class PurchaseReceiptSerializer(serializers.ModelSerializer):
         if not items:
             raise serializers.ValidationError({"items": "Agregue al menos un ítem."})
         return attrs
+
+
+class StockItemSerializer(serializers.ModelSerializer):
+    """Ítem con sus unidades usables hoy, para recetar o registrar un consumo."""
+
+    available = serializers.IntegerField(read_only=True, help_text="Sin contar lotes vencidos.")
+
+    class Meta:
+        model = InventoryItem
+        fields = ["id", "name", "item_type", "sku", "available"]
+        read_only_fields = fields
+
+
+class ManualConsumptionWriteSerializer(serializers.Serializer):
+    item = serializers.PrimaryKeyRelatedField(
+        queryset=InventoryItem.objects.all(),
+        error_messages={"does_not_exist": "El ítem no existe."},
+    )
+    quantity = serializers.IntegerField(min_value=1, max_value=10_000)
+    notes = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default="",
+        help_text="Para qué se usó, p. ej. «Curación de Max».",
+    )
+
+
+class StockConsumptionSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source="item.name")
+    lot_number = serializers.CharField(source="batch.lot_number")
+    consumed_by = serializers.CharField(source="consumed_by.get_full_name")
+    notes = serializers.CharField(source="reference")
+
+    class Meta:
+        model = StockConsumption
+        fields = [
+            "id",
+            "item",
+            "item_name",
+            "lot_number",
+            "quantity",
+            "consumed_by",
+            "consumed_at",
+            "notes",
+        ]
+        read_only_fields = fields

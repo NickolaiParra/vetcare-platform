@@ -67,7 +67,9 @@ class InventoryItem(models.Model):
 
     @property
     def available_quantity(self) -> int:
-        return sum(self.batches.values_list("quantity_remaining", flat=True))
+        """Unidades que se pueden usar hoy: las de los lotes que no han vencido."""
+        usable = self.batches.filter(expiration_date__gte=timezone.localdate())
+        return sum(usable.values_list("quantity_remaining", flat=True))
 
     @property
     def is_below_threshold(self) -> bool:

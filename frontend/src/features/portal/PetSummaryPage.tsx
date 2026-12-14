@@ -7,6 +7,7 @@ import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
 import { PageHeader } from '../../components/PageHeader'
 import { formatDateTime, formatDay, petAge } from '../clients/format'
 import { DueBadge } from '../clinical/DueBadge'
+import { PrescriptionList } from '../clinical/PrescriptionList'
 import { useMyPetSummary } from '../clinical/hooks'
 
 type Vaccine = OwnerPetSummary['vaccinations'][number]
@@ -134,6 +135,12 @@ export function PetSummaryPage() {
                     </div>
                   )}
                 </dl>
+                {visit.prescriptions.length > 0 && (
+                  <div className="visit-rx">
+                    <span className="field-label">Receta</span>
+                    <PrescriptionList prescriptions={visit.prescriptions} />
+                  </div>
+                )}
               </li>
             ))}
           </ol>

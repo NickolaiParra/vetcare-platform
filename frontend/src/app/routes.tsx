@@ -13,6 +13,7 @@ import { HospitalizationPage } from '../features/hospitalization/Hospitalization
 import { PetSummaryPage } from '../features/portal/PetSummaryPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
+import { SuppliesPage } from '../features/inventory/SuppliesPage'
 import { AgendaPage } from '../features/scheduling/AgendaPage'
 import { MyAppointmentsPage } from '../features/scheduling/MyAppointmentsPage'
 import { RequestAppointmentPage } from '../features/scheduling/RequestAppointmentPage'
@@ -144,6 +145,14 @@ export const STAFF_ROUTES: AppRoute[] = [
     icon: 'pill',
     roles: [ADMINISTRATOR, ASSISTANT],
     element: <InventoryPage />,
+  },
+  {
+    path: '/insumos',
+    label: 'Consumo de insumos',
+    icon: 'clipboard',
+    // Quienes atienden registran lo que gastan y no va en una receta (BR_29).
+    roles: [VETERINARIAN, ASSISTANT],
+    element: <SuppliesPage />,
   },
   {
     path: '/inventario/recepciones',

@@ -241,3 +241,25 @@ def test_dashboard_requiere_rol_administrador():
     assert APIClient().get(DASHBOARD_URL).status_code == 401
     assistant = client_for(make_user("inventory-alert-assistant@vetcare.co", RoleName.ASSISTANT))
     assert assistant.get(DASHBOARD_URL).status_code == 403
+
+
+def test_los_lotes_vencidos_no_cuentan_en_el_stock_ni_en_el_tablero(
+    api, administrator, supplier, receipt
+):
+    today = timezone.localdate()
+    item = make_item(supplier, "Meloxicam", InventoryItemType.MEDICINE, minimum_threshold=5)
+    make_batch(item, receipt, "MLX-VENCIDO", today - timedelta(days=2), 10)
+    make_batch(item, receipt, "MLX-BUENO", today + timedelta(days=200), 3)
+    pronto = make_item(supplier, "Amoxicilina", InventoryItemType.MEDICINE)
+    make_batch(pronto, receipt, "AMX-PRONTO", today + timedelta(days=5), 3)
+
+    assert item.available_quantity == 3
+    # El comando de vencimientos también revisa el stock: lo vencido dejó al ítem bajo mínimo.
+    call_command("generate_expiration_alerts")
+
+    data = api.get(DASHBOARD_URL).json()
+    assert data["low_stock_count"] == 1
+    assert data["expired_count"] == 1
+    assert data["expiration_count"] == 1
+    low = next(a for a in data["alerts"] if a["alert_type"] == "LOW_STOCK")
+    assert low["available_quantity"] == 3

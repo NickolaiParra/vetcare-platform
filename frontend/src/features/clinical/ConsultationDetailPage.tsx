@@ -8,6 +8,7 @@ import { Button } from '../../components/Button'
 import { Alert, Badge, Card, Spinner } from '../../components/Feedback'
 import { PageHeader } from '../../components/PageHeader'
 import { formatDateTime } from '../clients/format'
+import { PrescriptionList } from './PrescriptionList'
 import { useConsultation, useConsultationForm } from './hooks'
 
 const VITALS: VitalSign[] = ['temperature', 'heart_rate', 'respiratory_rate']
@@ -131,6 +132,13 @@ export function ConsultationDetailPage() {
           <Item label="Notas de evolución (internas)" value={record.evolution_notes} />
           <Item label="Antecedentes quirúrgicos" value={record.surgical_history} />
         </dl>
+      </Card>
+
+      <Card title={`Receta (${record.prescriptions.length})`}>
+        <PrescriptionList prescriptions={record.prescriptions} />
+        {record.prescriptions.length > 0 && record.version > 1 && (
+          <p className="field-hint">La receta es la de la consulta original: una corrección no la cambia.</p>
+        )}
       </Card>
 
       {record.versions.length > 1 && <Versions record={record} onOpen={(id) => navigate(`/historias/consultas/${id}`)} />}

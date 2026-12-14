@@ -169,7 +169,14 @@ Rules:
 - Only the latest version can be corrected. Correcting an older one gets `400` with `code: "business_rule"`. Each version is signed by the veterinarian who wrote it (`veterinarian`).
 - There are no endpoints to edit or delete consultations, and the database protects corrected versions from deletion. In the Django admin consultations are read-only.
 - Receptionists, administrators and owners cannot see clinical data. The owner's simplified summary (FR_22) is a separate endpoint.
-- Prescriptions come with T40.
+
+### Prescriptions
+
+The veterinarian prescribes medicines when opening a consultation, and what is handed over leaves the inventory in the same transaction (T40, US_VET_04, FR_28, FR_29, BR_15).
+
+- `POST /api/clinical/consultations/` accepts `prescriptions`: a list of `{"item", "quantity", "dose", "frequency", "duration", "instructions"?}`. `item` must be an active `MEDICINE`; the same medicine cannot appear twice. `GET /api/inventory/stock/?item_type=MEDICINE` (Veterinarian, Assistant) lists the medicines with their usable units to choose from.
+- Each line is a `Prescription` row tied to version 1 of the consultation and deducts `quantity` with `InventoryService.deduct` (origin `PRESCRIPTION`, reference `Consulta <id>`): earliest-expiring lot first, expired lots skipped. If any medicine is short, nothing is saved (`400 business_rule` with the units available).
+- Prescriptions are never edited or deleted. `correct` does not accept them, and every version of a consultation shows the prescription of its version 1 (`services.attach_prescriptions`, `services.prescriptions_of`). The consultation detail, the patient history and the owner summary include `prescriptions`.
 
 ### Vaccinations
 
@@ -215,6 +222,8 @@ The Administrator dashboard uses `GET /api/inventory/dashboard/` (FR_57, FR_60, 
 
 - A successful stock deduction creates one open `LOW_STOCK` alert per item when the remaining quantity is strictly below its minimum threshold. This applies to every item type. Replenishment resolves that alert once stock reaches the threshold again.
 - Expiration alerts are created for medicine and vaccine batches with remaining stock whose expiration date is within the next **30 calendar days**. Already-expired batches with remaining stock are included. The dashboard does not schedule this work automatically; run `python manage.py generate_expiration_alerts` manually to create new alerts and resolve stale ones.
+- Expired lots are never used or counted: `InventoryService.deduct`, `available_stock`, `InventoryItem.available_quantity`, the low-stock check and the dashboard's `available_quantity` only take lots whose `expiration_date` is today or later. `generate_expiration_alerts` also re-checks the low-stock alert of items that have expired lots. The dashboard splits its expiration count into `expired_count` (items with an expired lot that still has units) and `expiration_count` (items with a lot expiring within 30 days).
+- Manual consumption (BR_29): `POST /api/inventory/consumptions/` `{"item", "quantity", "notes"?}` and `GET /api/inventory/consumptions/` (latest 50) for Veterinarians and Assistants record supplies or medicines used in care that are not in a prescription (origin `SUPPLY`, `notes` stored as the reference, up to 100 characters). Vaccines are rejected: they are deducted when the vaccination is registered. The response has one row per lot used. Screen: `/insumos`.
 - Open alerts are unique per item and alert type. Resolved alerts remain in the database as history and are not included in dashboard counts.
 
 ## Veterinarian schedules and time off

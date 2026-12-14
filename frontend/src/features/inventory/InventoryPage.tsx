@@ -35,6 +35,13 @@ const ITEM_TYPE_OPTIONS = [
   { value: 'SUPPLY', label: 'Insumo' },
 ]
 
+/** El lote venció antes de hoy (vence el día indicado, así que ese día aún se usa). */
+function isExpired(expirationDate: string): boolean {
+  const today = new Date()
+  const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  return expirationDate < local
+}
+
 function itemTypeLabel(itemType: InventoryItemType): string {
   return ITEM_TYPE_OPTIONS.find((option) => option.value === itemType)?.label ?? itemType
 }
@@ -136,7 +143,15 @@ export function InventoryPage() {
     {
       key: 'expiration_date',
       header: 'Vencimiento',
-      render: (batch) => formatDate(batch.expiration_date),
+      render: (batch) =>
+        isExpired(batch.expiration_date) && batch.quantity_remaining > 0 ? (
+          <div className="cell-stack">
+            <span>{formatDate(batch.expiration_date)}</span>
+            <Badge tone="error">Vencido · no se usa</Badge>
+          </div>
+        ) : (
+          formatDate(batch.expiration_date)
+        ),
     },
   ]
 
@@ -257,7 +272,11 @@ export function InventoryPage() {
       header: 'Alerta',
       render: (alert) => (
         <Badge tone={alert.alert_type === 'LOW_STOCK' ? 'warning' : 'error'}>
-          {alert.alert_type === 'LOW_STOCK' ? 'Stock bajo' : 'Vencimiento próximo'}
+          {alert.alert_type === 'LOW_STOCK'
+            ? 'Stock bajo'
+            : alert.expiration_batch && alert.expiration_batch.days_until_expiration < 0
+              ? 'Lote vencido'
+              : 'Vencimiento próximo'}
         </Badge>
       ),
     },
@@ -336,13 +355,16 @@ export function InventoryPage() {
             <Badge tone={dashboard.data?.low_stock_count ? 'warning' : 'success'}>
               Stock bajo: {dashboard.data?.low_stock_count ?? 0}
             </Badge>
-            <Badge tone={dashboard.data?.expiration_count ? 'error' : 'success'}>
-              Vencimiento próximo: {dashboard.data?.expiration_count ?? 0}
+            <Badge tone={dashboard.data?.expired_count ? 'error' : 'success'}>
+              Vencidos: {dashboard.data?.expired_count ?? 0}
+            </Badge>
+            <Badge tone={dashboard.data?.expiration_count ? 'warning' : 'success'}>
+              Por vencer (30 días): {dashboard.data?.expiration_count ?? 0}
             </Badge>
           </div>
           <p className="muted">
-            Las alertas por vencimiento se actualizan manualmente con el comando{' '}
-            <code>generate_expiration_alerts</code>.
+            Los lotes vencidos no se entregan ni cuentan en las existencias disponibles: retíralos del estante. Las
+            alertas por vencimiento se actualizan con el comando <code>generate_expiration_alerts</code>.
           </p>
           <DataTable
             columns={alertColumns}

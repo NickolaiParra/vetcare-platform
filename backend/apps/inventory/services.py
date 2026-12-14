@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import Prefetch, ProtectedError, Sum
+from django.db.models import Prefetch, ProtectedError, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -133,12 +133,19 @@ def inventory_batch_queryset():
     )
 
 
+def available_stock(item: InventoryItem, today: date | None = None) -> int:
+    """Unidades del ítem en lotes sin vencer: las vencidas no se pueden usar ni cuentan."""
+    today = today or timezone.localdate()
+    usable = item.batches.filter(expiration_date__gte=today)
+    return usable.aggregate(total=Sum("quantity_remaining"))["total"] or 0
+
+
 @transaction.atomic
 def sync_low_stock_alert(
     item: InventoryItem, available_quantity: int | None = None
 ) -> tuple[bool, int]:
     if available_quantity is None:
-        available_quantity = item.batches.aggregate(total=Sum("quantity_remaining"))["total"] or 0
+        available_quantity = available_stock(item)
 
     open_alerts = StockAlert.objects.filter(
         item=item,
@@ -183,6 +190,15 @@ def generate_expiration_alerts(*, today: date | None = None) -> tuple[int, int]:
         alert_type=StockAlertType.EXPIRATION,
         resolved_at__isnull=True,
     ).exclude(item_id__in=expiring_item_ids).update(resolved_at=timezone.now())
+
+    # Un lote que venció deja de contar en el stock: el ítem puede quedar por debajo del mínimo.
+    expired_item_ids = (
+        InventoryBatch.objects.filter(quantity_remaining__gt=0, expiration_date__lt=today)
+        .values_list("item_id", flat=True)
+        .distinct()
+    )
+    for item in InventoryItem.objects.filter(pk__in=expired_item_ids):
+        sync_low_stock_alert(item, available_stock(item, today))
     return created, resolved
 
 
@@ -197,7 +213,15 @@ def inventory_dashboard(*, today: date | None = None) -> dict:
     alerts = list(
         StockAlert.objects.filter(resolved_at__isnull=True)
         .select_related("item", "item__supplier")
-        .annotate(available_quantity=Coalesce(Sum("item__batches__quantity_remaining"), 0))
+        .annotate(
+            available_quantity=Coalesce(
+                Sum(
+                    "item__batches__quantity_remaining",
+                    filter=Q(item__batches__expiration_date__gte=today),
+                ),
+                0,
+            )
+        )
         .prefetch_related(
             Prefetch(
                 "item__batches",
@@ -207,13 +231,19 @@ def inventory_dashboard(*, today: date | None = None) -> dict:
         )
         .order_by("alert_type", "generated_at")
     )
+    expiration_alerts = [a for a in alerts if a.alert_type == StockAlertType.EXPIRATION]
+    expired = sum(
+        bool(getattr(a.item, "alert_expiring_batches", []))
+        and a.item.alert_expiring_batches[0].expiration_date < today
+        for a in expiration_alerts
+    )
     return {
         "low_stock_count": sum(
             alert.alert_type == StockAlertType.LOW_STOCK for alert in alerts
         ),
-        "expiration_count": sum(
-            alert.alert_type == StockAlertType.EXPIRATION for alert in alerts
-        ),
+        # Ítems con un lote ya vencido (hay que retirarlo) y con un lote que vence pronto.
+        "expired_count": expired,
+        "expiration_count": len(expiration_alerts) - expired,
         "alerts": alerts,
     }
 
@@ -293,15 +323,17 @@ class InventoryService:
         if origin not in ConsumptionOrigin.values:
             raise InventoryBusinessRuleError("El origen del consumo no es válido.")
 
+        # Primero el lote que vence antes (FEFO). Los vencidos no se entregan ni cuentan.
         batches = list(
             InventoryBatch.objects.select_for_update()
-            .filter(item_id=item.pk)
+            .filter(item_id=item.pk, expiration_date__gte=timezone.localdate())
             .order_by("expiration_date", "lot_number")
         )
         available = sum(batch.quantity_remaining for batch in batches)
         if available < quantity:
             raise InventoryBusinessRuleError(
-                f"Stock insuficiente: solicitado {quantity}, disponible {available}."
+                f"Stock insuficiente de {item.name}: solicitado {quantity}, "
+                f"disponible {available} (sin contar lotes vencidos)."
             )
 
         remaining = quantity
@@ -374,3 +406,47 @@ class InventoryService:
         )
         sync_low_stock_alert(batch.item)
         return consumption
+
+
+# --- Existencias para recetar y consumo manual (FR_28, FR_29, BR_15) -------------------
+
+# Lo que se registra a mano: insumos de procedimientos y medicamentos aplicados en la clínica.
+# Las vacunas se descuentan al registrar la vacunación.
+MANUAL_CONSUMPTION_TYPES = (InventoryItemType.SUPPLY, InventoryItemType.MEDICINE)
+
+
+def stock_items(item_types, today: date | None = None):
+    """Ítems activos de esos tipos con sus unidades usables hoy (sin lotes vencidos)."""
+    today = today or timezone.localdate()
+    return (
+        InventoryItem.objects.filter(is_active=True, item_type__in=item_types)
+        .annotate(
+            available=Coalesce(
+                Sum("batches__quantity_remaining", filter=Q(batches__expiration_date__gte=today)),
+                0,
+            )
+        )
+        .order_by("name")
+    )
+
+
+def register_manual_consumption(
+    *, item: InventoryItem, quantity: int, consumed_by: User, notes: str = ""
+) -> list[StockConsumption]:
+    """Insumos usados en la atención, registrados por el veterinario o el asistente."""
+    if item.item_type not in MANUAL_CONSUMPTION_TYPES or not item.is_active:
+        raise InventoryBusinessRuleError(
+            "Solo se registran a mano insumos y medicamentos activos; "
+            "las vacunas se descuentan al registrar la vacunación."
+        )
+    return InventoryService.deduct(
+        item, quantity, ConsumptionOrigin.SUPPLY, consumed_by, reference=notes.strip()
+    )
+
+
+def manual_consumptions():
+    return (
+        StockConsumption.objects.filter(origin=ConsumptionOrigin.SUPPLY)
+        .select_related("item", "batch", "consumed_by")
+        .order_by("-consumed_at")
+    )
