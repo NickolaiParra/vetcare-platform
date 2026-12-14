@@ -3,7 +3,8 @@
 Solo validan la entrada, llaman a services y responden.
 """
 
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -17,7 +18,10 @@ from .serializers import (
     InventoryBatchReadSerializer,
     InventoryDashboardSerializer,
     InventoryItemSerializer,
+    ManualConsumptionWriteSerializer,
     PurchaseReceiptSerializer,
+    StockConsumptionSerializer,
+    StockItemSerializer,
     SupplierSerializer,
 )
 
@@ -133,3 +137,75 @@ class InventoryDashboardView(APIView):
     def get(self, request):
         serializer = InventoryDashboardSerializer(services.inventory_dashboard())
         return Response(serializer.data)
+
+
+# --- Existencias y consumo manual (FR_28, FR_29, BR_15) -----------------------------------
+
+# Quienes atienden recetan y gastan insumos: el veterinario y el asistente.
+CLINICAL_STAFF = (RoleName.VETERINARIAN, RoleName.ASSISTANT)
+
+
+class StockItemsView(APIView):
+    permission_classes = [HasRole(*CLINICAL_STAFF)]
+
+    @extend_schema(
+        summary="Ítems con su stock usable",
+        description=(
+            "Ítems activos con las unidades de lotes sin vencer. `?item_type=MEDICINE` para "
+            "recetar; sin filtro, insumos y medicamentos (lo que se registra a mano)."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "item_type", OpenApiTypes.STR, enum=["MEDICINE", "SUPPLY"], required=False
+            )
+        ],
+        responses=StockItemSerializer(many=True),
+    )
+    def get(self, request):
+        item_type = request.query_params.get("item_type")
+        types = (
+            [item_type]
+            if item_type in services.MANUAL_CONSUMPTION_TYPES
+            else list(services.MANUAL_CONSUMPTION_TYPES)
+        )
+        return Response(StockItemSerializer(services.stock_items(types), many=True).data)
+
+
+class ManualConsumptionView(APIView):
+    """Insumos gastados en la atención, que no van en una receta (BR_29)."""
+
+    permission_classes = [HasRole(*CLINICAL_STAFF)]
+    RECENT = 50
+
+    @extend_schema(
+        summary="Últimos consumos de insumos registrados a mano",
+        responses=StockConsumptionSerializer(many=True),
+    )
+    def get(self, request):
+        recent = services.manual_consumptions()[: self.RECENT]
+        return Response(StockConsumptionSerializer(recent, many=True).data)
+
+    @extend_schema(
+        summary="Registrar un consumo de insumos",
+        description=(
+            "Descuenta del lote que vence primero, sin lotes vencidos. Responde una fila por "
+            "lote usado. 400 si no alcanza o si el ítem es una vacuna o está inactivo."
+        ),
+        request=ManualConsumptionWriteSerializer,
+        responses={201: StockConsumptionSerializer(many=True)},
+    )
+    def post(self, request):
+        data = ManualConsumptionWriteSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            consumptions = services.register_manual_consumption(
+                consumed_by=request.user, **data.validated_data
+            )
+        except services.InventoryBusinessRuleError as exc:
+            return Response(
+                {"detail": str(exc), "code": "business_rule"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        rows = services.manual_consumptions().filter(pk__in=[c.pk for c in consumptions])
+        return Response(
+            StockConsumptionSerializer(rows, many=True).data, status=status.HTTP_201_CREATED
+        )

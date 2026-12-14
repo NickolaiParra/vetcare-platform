@@ -25,7 +25,7 @@ from apps.accounts.models import RoleName, User
 from apps.clients import services as clients
 from apps.clients.models import Owner, Pet, PetStatus, Species
 from apps.clinical import services as clinical
-from apps.clinical.models import AuditLog, ConsultationRecord, Vaccination
+from apps.clinical.models import AuditLog, ConsultationRecord, Prescription, Vaccination
 from apps.hospitalization import services as hospitalization
 from apps.hospitalization.models import (
     Cage,
@@ -513,9 +513,32 @@ def _seed_clinical(pets: dict[str, Pet], staff: dict[str, User], items) -> None:
             "Reducir ración en 10 % y caminatas diarias.",
         ),
     ]
+    # Recetas: descuentan del inventario lo entregado. El meloxicam salta su lote vencido.
+    prescriptions = {
+        ("Max", 6): [
+            {
+                "item": items["MED-MTZ"],
+                "quantity": 4,
+                "dose": "1 tableta (250 mg)",
+                "frequency": "Cada 12 horas",
+                "duration": "5 días",
+                "instructions": "Darla con comida.",
+            }
+        ],
+        ("Thor", 3): [
+            {
+                "item": items["MED-MLX"],
+                "quantity": 1,
+                "dose": "0.1 mg/kg (2.3 ml)",
+                "frequency": "Cada 24 horas",
+                "duration": "10 días",
+            }
+        ],
+    }
     records = {}
     for name, doctor, days_ago, reason, weight, temp, hr, rr, diagnosis, treatment in consultations:
         records[(name, days_ago)] = clinical.open_consultation(
+            prescriptions=prescriptions.get((name, days_ago), ()),
             pet=pets[name],
             veterinarian=doctor,
             consultation_date=now - timedelta(days=days_ago, hours=2),
@@ -558,9 +581,13 @@ def _seed_clinical(pets: dict[str, Pet], staff: dict[str, User], items) -> None:
         )
 
     assistant = staff["asistente@vetcare.local"]
-    for sku, quantity in (("SUP-JER3", 12), ("SUP-GAS", 8), ("SUP-VEN", 2)):
+    for sku, quantity, note in (
+        ("SUP-JER3", 12, "Vacunaciones de la semana"),
+        ("SUP-GAS", 8, "Curaciones de la semana"),
+        ("SUP-VEN", 2, "Vendaje de Thor"),
+    ):
         InventoryService.deduct(
-            items[sku], quantity, ConsumptionOrigin.SUPPLY, assistant, reference="Demo"
+            items[sku], quantity, ConsumptionOrigin.SUPPLY, assistant, reference=note
         )
 
 
@@ -689,6 +716,7 @@ def reset_demo_data() -> int:
     Vaccination.objects.filter(pet__in=pets).delete()
     records = ConsultationRecord.objects.filter(pet__in=pets)
     AuditLog.objects.filter(consultation_record__in=records).delete()
+    Prescription.objects.filter(consultation__in=records).delete()
     # Primero las versiones más nuevas: cada una protege a la que corrige.
     for record in records.order_by("-version"):
         record.delete()

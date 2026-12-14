@@ -10,10 +10,10 @@ from apps.accounts.models import User
 from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet
 from apps.hospitalization.models import Hospitalization
-from apps.inventory.models import ConsumptionOrigin, InventoryBatch, Vaccine
+from apps.inventory.models import ConsumptionOrigin, InventoryBatch, InventoryItemType, Vaccine
 from apps.inventory.services import InventoryBusinessRuleError, InventoryService
 
-from .models import AuditAction, AuditLog, ConsultationRecord, Vaccination
+from .models import AuditAction, AuditLog, ConsultationRecord, Prescription, Vaccination
 
 # Campos clínicos que se escriben en una consulta y se copian al corregirla.
 CLINICAL_FIELDS = (
@@ -55,10 +55,15 @@ def log_access(user: User, records, action: str) -> None:
 
 
 @transaction.atomic
-def open_consultation(*, pet: Pet, veterinarian: User, **data) -> ConsultationRecord:
+def open_consultation(
+    *, pet: Pet, veterinarian: User, prescriptions=(), **data
+) -> ConsultationRecord:
     """Guarda la consulta del veterinario como versión 1 y lo registra en la bitácora (BR_12).
 
     ``species_details`` ya debe venir validado contra la especie de la mascota (BR_10).
+    ``prescriptions`` son los medicamentos recetados: cada uno descuenta del inventario lo que
+    se entrega, en la misma transacción. Si un medicamento no alcanza, no se guarda nada
+    (FR_28, FR_29, BR_15).
     """
     unknown = set(data) - set(CLINICAL_FIELDS)
     if unknown:
@@ -66,8 +71,66 @@ def open_consultation(*, pet: Pet, veterinarian: User, **data) -> ConsultationRe
     record = ConsultationRecord.objects.create(
         pet=pet, veterinarian=veterinarian, version=1, **data
     )
+    for line, entry in enumerate(prescriptions, start=1):
+        prescribe(record, line=line, prescribed_by=veterinarian, **entry)
     log_access(veterinarian, [record], AuditAction.CREATE)
     return record
+
+
+def prescribe(
+    record: ConsultationRecord, *, line: int, prescribed_by: User, item, quantity: int, **text
+) -> Prescription:
+    """Agrega un medicamento a la receta y descuenta lo entregado, empezando por el lote que
+    vence primero y sin tocar los vencidos."""
+    if item.item_type != InventoryItemType.MEDICINE or not item.is_active:
+        raise BusinessRuleError(f"{item.name} no es un medicamento activo del inventario.")
+    prescription = Prescription.objects.create(
+        consultation=record, item=item, line=line, quantity=quantity, **text
+    )
+    try:
+        InventoryService.deduct(
+            item,
+            quantity,
+            ConsumptionOrigin.PRESCRIPTION,
+            prescribed_by,
+            reference=f"Consulta {record.id}",
+        )
+    except InventoryBusinessRuleError as exc:
+        raise BusinessRuleError(str(exc)) from exc
+    return prescription
+
+
+def attach_prescriptions(records) -> None:
+    """Deja en cada consulta ``prescription_list``: la receta de su versión 1, que es donde se
+    registró. Una consulta por mascota para recorrer las versiones y otra para las recetas."""
+    records = list(records)
+    if not records:
+        return
+    chains = dict(
+        ConsultationRecord.objects.filter(pet_id__in={r.pet_id for r in records}).values_list(
+            "id", "previous_version_id"
+        )
+    )
+
+    def first_of(record_id):
+        while chains.get(record_id):
+            record_id = chains[record_id]
+        return record_id
+
+    first = {r.pk: first_of(r.pk) for r in records}
+    by_first: dict = {}
+    for prescription in Prescription.objects.filter(
+        consultation_id__in=set(first.values())
+    ).select_related("item"):
+        by_first.setdefault(prescription.consultation_id, []).append(prescription)
+    for record in records:
+        record.prescription_list = by_first.get(first[record.pk], [])
+
+
+def prescriptions_of(record: ConsultationRecord) -> list[Prescription]:
+    if not hasattr(record, "prescription_list"):
+        attach_prescriptions([record])
+    return record.prescription_list
 
 
 # --- Corregir una consulta (BR_11, NFR_21, NFR_22) --------------------------------------

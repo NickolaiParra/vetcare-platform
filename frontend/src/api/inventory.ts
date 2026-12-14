@@ -99,6 +99,9 @@ export interface InventoryAlert {
 
 export interface InventoryDashboard {
   low_stock_count: number
+  /** Ítems con un lote ya vencido que aún tiene unidades: hay que retirarlo. */
+  expired_count: number
+  /** Ítems con un lote que vence en los próximos 30 días. */
   expiration_count: number
   alerts: InventoryAlert[]
 }
@@ -221,5 +224,48 @@ export async function createPurchaseReceipt(
   input: PurchaseReceiptInput,
 ): Promise<PurchaseReceipt> {
   const { data } = await api.post<PurchaseReceipt>(RECEIPTS_URL, input)
+  return data
+}
+
+/** Ítem con las unidades que se pueden usar hoy (sin lotes vencidos). */
+export interface StockItem {
+  id: string
+  name: string
+  item_type: InventoryItemType
+  sku: string
+  available: number
+}
+
+/** Medicamentos (para recetar) o, sin tipo, insumos y medicamentos (consumo manual). */
+export async function listStockItems(itemType?: 'MEDICINE' | 'SUPPLY'): Promise<StockItem[]> {
+  const { data } = await api.get<StockItem[]>('/inventory/stock/', { params: itemType ? { item_type: itemType } : {} })
+  return data
+}
+
+/** Una fila por lote usado en un consumo registrado a mano. */
+export interface StockConsumption {
+  id: string
+  item: string
+  item_name: string
+  lot_number: string
+  quantity: number
+  consumed_by: string
+  consumed_at: string
+  notes: string
+}
+
+export interface ManualConsumptionInput {
+  item: string
+  quantity: number
+  notes?: string
+}
+
+export async function listManualConsumptions(): Promise<StockConsumption[]> {
+  const { data } = await api.get<StockConsumption[]>('/inventory/consumptions/')
+  return data
+}
+
+export async function registerManualConsumption(input: ManualConsumptionInput): Promise<StockConsumption[]> {
+  const { data } = await api.post<StockConsumption[]>('/inventory/consumptions/', input)
   return data
 }

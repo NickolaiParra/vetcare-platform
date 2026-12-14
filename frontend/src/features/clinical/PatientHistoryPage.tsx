@@ -66,6 +66,11 @@ export function PatientHistoryPage() {
       render: (record) => (
         <div className="badge-list">
           {record.version > 1 && <Badge tone="info">Corregida · v{record.version}</Badge>}
+          {record.prescriptions.length > 0 && (
+            <Badge tone="neutral">
+              Receta · {record.prescriptions.length} medicamento{record.prescriptions.length === 1 ? '' : 's'}
+            </Badge>
+          )}
           {Object.keys(record.out_of_range).length > 0 && <Badge tone="warning">Signos fuera de rango</Badge>}
         </div>
       ),

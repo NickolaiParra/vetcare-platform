@@ -52,6 +52,27 @@ export interface Veterinarian {
 
 export type SpeciesDetails = Record<string, string | number>
 
+/** Medicamento recetado y entregado del inventario (FR_28). */
+export interface Prescription {
+  id: string
+  item: string
+  medicine: string
+  quantity: number
+  dose: string
+  frequency: string
+  duration: string
+  instructions: string
+}
+
+export interface PrescriptionInput {
+  item: string
+  quantity: number
+  dose: string
+  frequency: string
+  duration: string
+  instructions?: string
+}
+
 export interface Consultation {
   id: string
   pet: PetSummary
@@ -72,6 +93,8 @@ export interface Consultation {
   evolution_notes: string
   surgical_history: string
   species_details: SpeciesDetails
+  /** Receta de la consulta: es la de su versión 1 y no cambia al corregirla. */
+  prescriptions: Prescription[]
 }
 
 export interface ConsultationDetail extends Consultation {
@@ -155,9 +178,13 @@ export async function getConsultationForm(petId: string): Promise<ConsultationFo
   return data
 }
 
-/** Abre una consulta (versión 1). Solo el veterinario (FR_20). */
-export async function openConsultation(petId: string, input: ConsultationInput): Promise<ConsultationDetail> {
-  const { data } = await api.post<ConsultationDetail>('/clinical/consultations/', { pet: petId, ...input })
+/** Abre una consulta (versión 1) con su receta. Solo el veterinario (FR_20, FR_28). */
+export async function openConsultation(
+  petId: string,
+  input: ConsultationInput,
+  prescriptions: PrescriptionInput[] = [],
+): Promise<ConsultationDetail> {
+  const { data } = await api.post<ConsultationDetail>('/clinical/consultations/', { pet: petId, ...input, prescriptions })
   return data
 }
 
@@ -192,6 +219,7 @@ export interface OwnerPetSummary {
     weight: string | null
     diagnosis: string
     treatment: string
+    prescriptions: Prescription[]
   }[]
   vaccinations: {
     id: string

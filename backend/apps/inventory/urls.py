@@ -11,5 +11,7 @@ router.register("receipts", views.PurchaseReceiptViewSet, basename="purchase-rec
 
 urlpatterns = [
     path("dashboard/", views.InventoryDashboardView.as_view(), name="inventory-dashboard"),
+    path("stock/", views.StockItemsView.as_view(), name="inventory-stock"),
+    path("consumptions/", views.ManualConsumptionView.as_view(), name="inventory-consumptions"),
     *router.urls,
 ]

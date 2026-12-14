@@ -67,8 +67,13 @@ def consultation_form(request):
     retrieve=extend_schema(summary="Ver una consulta con sus versiones"),
     create=extend_schema(
         summary="Abrir una consulta",
+        description=(
+            "Con `prescriptions`, cada medicamento descuenta del inventario lo que se entrega, "
+            "empezando por el lote que vence primero y sin lotes vencidos. Si alguno no alcanza, "
+            "no se guarda nada y responde 400."
+        ),
         request=ConsultationWriteSerializer,
-        responses={201: ConsultationDetailSerializer},
+        responses={201: ConsultationDetailSerializer, 400: ErrorSerializer},
     ),
     correct=extend_schema(
         summary="Corregir una consulta (crea una versión nueva)",
@@ -103,7 +108,10 @@ class ConsultationViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
         data.is_valid(raise_exception=True)
         values = dict(data.validated_data)
         pet = values.pop("pet")
-        record = services.open_consultation(pet=pet, veterinarian=request.user, **values)
+        try:
+            record = services.open_consultation(pet=pet, veterinarian=request.user, **values)
+        except BusinessRuleError as exc:  # p. ej. un medicamento sin stock suficiente (BR_15)
+            return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
         record = self.get_queryset().get(pk=record.pk)
         return Response(ConsultationDetailSerializer(record).data, status=status.HTTP_201_CREATED)
 
@@ -138,6 +146,7 @@ def patient_history(request, pet_id):
     if pet is None:
         return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
     consultations = list(services.patient_history(pet))
+    services.attach_prescriptions(consultations)
     services.log_access(request.user, consultations, AuditAction.VIEW)
     history = {
         "patient": pet,
@@ -194,7 +203,8 @@ def register_vaccination(request, pet_id):
 @extend_schema(
     summary="Resumen médico de mi mascota",
     description=(
-        "Para el portal: datos de la mascota, sus consultas (motivo, diagnóstico y tratamiento), "
+        "Para el portal: datos de la mascota, sus consultas (motivo, diagnóstico, tratamiento y "
+        "receta), "
         "sus vacunas con la próxima dosis y, si está hospitalizada, su estado actual. Solo el "
         "propietario y solo de sus mascotas; otra mascota responde 404."
     ),
@@ -209,6 +219,7 @@ def my_pet_summary(request, pet_id):
     if pet is None:
         return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
     consultations = list(services.patient_history(pet))
+    services.attach_prescriptions(consultations)
     services.log_access(request.user, consultations, AuditAction.VIEW)
     summary = {
         "patient": pet,
