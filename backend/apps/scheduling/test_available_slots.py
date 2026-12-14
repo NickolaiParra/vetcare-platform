@@ -798,10 +798,11 @@ def test_is_slot_available_rechaza_franjas_pasadas(vet, room):
 
     day = next_weekday(0)
     add_schedule(vet, day, (8, 0), (12, 0))
-    semana_pasada = day - timedelta(days=7)
-    add_schedule(vet, semana_pasada, (8, 0), (12, 0))
+    # Ayer siempre está en el pasado: next_weekday(0) - 7 cae en hoy cuando hoy es lunes.
+    pasada = timezone.localdate() - timedelta(days=1)
+    add_schedule(vet, pasada, (8, 0), (12, 0))
 
-    inicio = at(semana_pasada, 8, 0)
+    inicio = at(pasada, 8, 0)
     assert services.is_slot_available(vet, inicio, inicio + timedelta(minutes=30)) is False
     # Con now inyectado antes de la franja sí está; con now después del inicio, ya no.
     assert (
