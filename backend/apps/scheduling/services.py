@@ -851,3 +851,112 @@ def cancel_appointment(*, appointment_id) -> Appointment:
     appointment.status = AppointmentStatus.CANCELLED
     appointment.save(update_fields=["status"])
     return appointment
+
+
+# --- Autogestión del propietario (T43, FR_39–FR_41, BR_19, US_OWNER_04) ---------------------
+
+
+def notify_reception_owner_change(
+    appointment: Appointment, change: str, previous_start: datetime | None = None
+) -> None:
+    """Avisa a la recepción que el propietario canceló o reprogramó su cita. Mismas reglas de
+    privacidad y de tolerancia a fallos que ``notify_reception_new_request``."""
+    recipients = list(
+        User.objects.filter(roles__role_name=RoleName.RECEPTIONIST, is_active=True)
+        .distinct()
+        .values_list("email", flat=True)
+    )
+    if not recipients:
+        return
+    owner = appointment.owner
+    start = timezone.localtime(appointment.scheduled_start)
+    lines = [
+        f"El propietario {change} su cita:\n",
+        f"Propietario: {owner.first_name} {owner.last_name}",
+        f"Mascota: {appointment.pet.name}",
+        f"Servicio: {appointment.get_service_type_display()}",
+    ]
+    if previous_start is not None:
+        lines.append(f"Franja anterior: {timezone.localtime(previous_start):%Y-%m-%d %H:%M}")
+        lines.append(f"Nueva franja: {start:%Y-%m-%d %H:%M} (pendiente de confirmar)")
+    else:
+        lines.append(f"Franja liberada: {start:%Y-%m-%d %H:%M}")
+    try:
+        EmailMessage(
+            subject=f"Cita {change} por el propietario · {appointment.pet.name}",
+            body="\n".join(lines) + "\n",
+            from_email=None,
+            to=[settings.DEFAULT_FROM_EMAIL],
+            bcc=recipients,
+        ).send()
+    except Exception:
+        logger.exception("No se pudo avisar a la recepción el cambio de la cita %s", appointment.pk)
+
+
+def _check_owner_can_change(owner_user: User, appointment: Appointment) -> None:
+    """El propietario solo cambia sus propias citas pendientes o confirmadas que aún no
+    empiezan (FR_40, FR_41)."""
+    owner = getattr(owner_user, "owner_profile", None)
+    if owner is None or appointment.owner_id != owner.pk:
+        raise BusinessRuleError("Esa cita no es tuya.")
+    if appointment.status not in (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED):
+        raise BusinessRuleError("Solo puedes cambiar citas pendientes o confirmadas.")
+    if appointment.scheduled_start <= timezone.now():
+        raise BusinessRuleError(
+            "Esa cita ya empezó o pasó; comunícate con la clínica para cualquier cambio."
+        )
+
+
+@transaction.atomic
+def owner_cancel_appointment(*, owner_user: User, appointment_id) -> Appointment:
+    """FR_41, BR_20: el propietario cancela su cita antes de que empiece; la franja vuelve a
+    ofrecerse y la recepción recibe un aviso."""
+    appointment = _lock_appointment(appointment_id)
+    _check_owner_can_change(owner_user, appointment)
+    appointment.status = AppointmentStatus.CANCELLED
+    appointment.save(update_fields=["status"])
+    transaction.on_commit(lambda: notify_reception_owner_change(appointment, "canceló"))
+    return appointment
+
+
+@transaction.atomic
+def owner_reschedule_appointment(
+    *, owner_user: User, appointment_id, scheduled_start: datetime
+) -> Appointment:
+    """FR_40, BR_19: el propietario mueve su cita a otra franja ofrecida para su tipo de
+    servicio, de cualquier veterinario, con la propia cita excluida del cálculo. Como en la
+    solicitud en línea (FR_30), el propietario no elige veterinario ni consultorio: la cita
+    vuelve a quedar pendiente, sin ellos, para que la recepción la confirme de nuevo (BR_16), y
+    se le avisa. Bloqueos: ``_lock_appointment`` con el día actual y el nuevo."""
+    new_day = timezone.localtime(scheduled_start).date()
+    appointment = _lock_appointment(appointment_id, extra_days={new_day})
+    _check_owner_can_change(owner_user, appointment)
+    _check_pet_active(appointment)
+    if scheduled_start == appointment.scheduled_start:
+        raise BusinessRuleError("Elige una franja distinta a la actual.")
+    previous_start = appointment.scheduled_start
+    end = scheduled_start + slot_duration_for(appointment.service_type)
+    _check_pet_free(appointment, scheduled_start, end)
+    _validate_slot_for(appointment, scheduled_start, end, None)
+    appointment.scheduled_start = scheduled_start
+    appointment.scheduled_end = end
+    appointment.veterinarian = None
+    appointment.room = None
+    appointment.status = AppointmentStatus.PENDING
+    try:
+        with transaction.atomic():
+            appointment.save(
+                update_fields=[
+                    "scheduled_start",
+                    "scheduled_end",
+                    "veterinarian",
+                    "room",
+                    "status",
+                ]
+            )
+    except IntegrityError as exc:
+        raise BusinessRuleError("Esa franja ya quedó reservada; elige otra.") from exc
+    transaction.on_commit(
+        lambda: notify_reception_owner_change(appointment, "reprogramó", previous_start)
+    )
+    return appointment

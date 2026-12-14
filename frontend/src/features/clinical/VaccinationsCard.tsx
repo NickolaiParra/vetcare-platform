@@ -1,21 +1,9 @@
 import type { ReactNode } from 'react'
 import type { Vaccination } from '../../api/clinical'
 import { DataTable, type Column } from '../../components/DataTable'
-import { Badge, Card } from '../../components/Feedback'
+import { Card } from '../../components/Feedback'
 import { formatDay } from '../clients/format'
-
-const SOON_DAYS = 30
-
-/** Estado de la próxima dosis frente a hoy: vencida, pronto o al día. */
-function dueBadge(nextDue: string | null) {
-  if (!nextDue) return <Badge tone="neutral">Dosis única</Badge>
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const days = Math.round((new Date(`${nextDue}T00:00:00`).getTime() - today.getTime()) / 86_400_000)
-  if (days < 0) return <Badge tone="error">Vencida</Badge>
-  if (days <= SOON_DAYS) return <Badge tone="warning">{days === 0 ? 'Hoy' : `En ${days} días`}</Badge>
-  return <Badge tone="success">Al día</Badge>
-}
+import { DueBadge } from './DueBadge'
 
 const columns: Column<Vaccination>[] = [
   {
@@ -47,7 +35,7 @@ const columns: Column<Vaccination>[] = [
     render: (item) => (
       <div className="cell-stack">
         <span>{item.next_due_date ? formatDay(item.next_due_date) : '—'}</span>
-        {dueBadge(item.next_due_date)}
+        <DueBadge nextDue={item.next_due_date} />
       </div>
     ),
   },

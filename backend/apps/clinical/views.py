@@ -24,6 +24,7 @@ from .serializers import (
     ConsultationFormSerializer,
     ConsultationWriteSerializer,
     CorrectionSerializer,
+    OwnerPetSummarySerializer,
     PatientHistorySerializer,
     VaccinationSerializer,
     VaccinationWriteSerializer,
@@ -185,3 +186,34 @@ def register_vaccination(request, pet_id):
         return _error(str(exc), "business_rule", status.HTTP_400_BAD_REQUEST)
     vaccination = services.vaccinations_of(pet).get(pk=vaccination.pk)
     return Response(VaccinationSerializer(vaccination).data, status=status.HTTP_201_CREATED)
+
+
+# --- Portal del propietario (US_OWNER_02) -----------------------------------------------
+
+
+@extend_schema(
+    summary="Resumen médico de mi mascota",
+    description=(
+        "Para el portal: datos de la mascota, sus consultas (motivo, diagnóstico y tratamiento), "
+        "sus vacunas con la próxima dosis y, si está hospitalizada, su estado actual. Solo el "
+        "propietario y solo de sus mascotas; otra mascota responde 404."
+    ),
+    responses={200: OwnerPetSummarySerializer, 404: ErrorSerializer},
+)
+@api_view(["GET"])
+@permission_classes([HasRole(RoleName.OWNER)])
+def my_pet_summary(request, pet_id):
+    """Resumen médico de una mascota del propietario en sesión. Cada consulta mostrada queda en
+    la bitácora como vista (NFR_20, BR_12), igual que en el historial del personal."""
+    pet = services.owner_pet(request.user, pet_id)
+    if pet is None:
+        return _error("La mascota no existe.", "not_found", status.HTTP_404_NOT_FOUND)
+    consultations = list(services.patient_history(pet))
+    services.log_access(request.user, consultations, AuditAction.VIEW)
+    summary = {
+        "patient": pet,
+        "consultations": consultations,
+        "vaccinations": services.vaccinations_of(pet),
+        "hospitalization": services.active_hospitalization(pet),
+    }
+    return Response(OwnerPetSummarySerializer(summary).data)

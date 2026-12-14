@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.accounts.services import BusinessRuleError
 from apps.clients.models import Pet
+from apps.hospitalization.models import Hospitalization
 from apps.inventory.models import ConsumptionOrigin, InventoryBatch, Vaccine
 from apps.inventory.services import InventoryBusinessRuleError, InventoryService
 
@@ -219,4 +220,26 @@ def vaccinations_of(pet: Pet) -> QuerySet[Vaccination]:
     """Historial de vacunas del paciente, la más reciente primero (FR_24)."""
     return Vaccination.objects.filter(pet=pet).select_related(
         "vaccine__item", "batch", "administered_by"
+    )
+
+
+# --- Resumen médico para el portal del propietario (US_OWNER_02) --------------------------
+
+
+def owner_pet(owner_user: User, pet_id) -> Pet | None:
+    """La mascota ``pet_id`` si es del propietario de esta cuenta; ``None`` si no existe o es de
+    otro (para no revelar qué mascotas existen, ambos casos responden igual)."""
+    return (
+        Pet.objects.select_related("species", "owner")
+        .filter(pk=pet_id, owner__user=owner_user)
+        .first()
+    )
+
+
+def active_hospitalization(pet: Pet):
+    """Hospitalización en curso de la mascota (sin alta), o ``None``."""
+    return (
+        Hospitalization.objects.select_related("cage")
+        .filter(pet=pet, discharge_date__isnull=True)
+        .first()
     )

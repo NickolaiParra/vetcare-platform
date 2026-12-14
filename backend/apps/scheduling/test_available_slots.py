@@ -667,7 +667,7 @@ def test_el_endpoint_excluye_la_cita_solo_para_la_recepcion(
     ).json()
     assert at(day, 10, 0) in slot_starts(con_excluir)
 
-    # El propietario no puede usar el parámetro: 403.
+    # Un propietario no puede apartar la cita de otro: 403 (la suya sí).
     response = get_slots(owner_client, day, exclude_appointment=str(cita.id))
     assert response.status_code == 403
 

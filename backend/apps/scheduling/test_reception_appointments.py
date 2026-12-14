@@ -139,7 +139,7 @@ def offered_at(client, day, start):
 
 
 @pytest.mark.parametrize(
-    "role", [RoleName.OWNER, RoleName.VETERINARIAN, RoleName.ADMINISTRATOR, RoleName.ASSISTANT]
+    "role", [RoleName.VETERINARIAN, RoleName.ADMINISTRATOR, RoleName.ASSISTANT]
 )
 def test_los_demas_roles_no_gestionan_citas(role, pet, recep_client):
     user = accounts.create_user(

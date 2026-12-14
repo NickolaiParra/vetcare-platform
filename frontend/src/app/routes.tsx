@@ -10,6 +10,7 @@ import { NewConsultationPage } from '../features/clinical/NewConsultationPage'
 import { PatientHistoryPage } from '../features/clinical/PatientHistoryPage'
 import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
 import { HospitalizationPage } from '../features/hospitalization/HospitalizationPage'
+import { PetSummaryPage } from '../features/portal/PetSummaryPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
 import { AgendaPage } from '../features/scheduling/AgendaPage'
@@ -164,6 +165,14 @@ export const STAFF_ROUTES: AppRoute[] = [
 export const OWNER_ROUTES: AppRoute[] = [
   { path: '/portal', label: 'Mis mascotas', icon: 'paw', roles: [OWNER], element: <OwnerHomePage /> },
   {
+    path: '/portal/mascotas/:petId',
+    label: 'Resumen de la mascota',
+    icon: 'paw',
+    roles: [OWNER],
+    element: <PetSummaryPage />,
+    parent: '/portal',
+  },
+  {
     path: '/portal/citas',
     label: 'Mis citas',
     icon: 'calendar',
@@ -174,7 +183,7 @@ export const OWNER_ROUTES: AppRoute[] = [
     path: '/portal/citas/nueva',
     label: 'Solicitar cita',
     icon: 'calendar',
-    // T27: solicitud de cita en línea (FR_30, US_OWNER_01); T43 agregará cancelar y reprogramar.
+    // T27: solicitud de cita en línea (FR_30, US_OWNER_01). Cancelar y reprogramar (T43) están en Mis citas.
     roles: [OWNER],
     element: <RequestAppointmentPage />,
     parent: '/portal/citas',
