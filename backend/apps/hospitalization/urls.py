@@ -1,3 +1,12 @@
-from django.urls import path  # noqa: F401
+from django.urls import path
+from rest_framework.routers import SimpleRouter
 
-urlpatterns = []
+from . import views
+
+router = SimpleRouter()
+router.register("hospitalizations", views.HospitalizationViewSet, basename="hospitalization")
+
+urlpatterns = [
+    path("cages/", views.occupancy_map, name="occupancy-map"),
+    *router.urls,
+]

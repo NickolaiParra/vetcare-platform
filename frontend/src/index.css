@@ -1021,6 +1021,137 @@ a {
 .page-notice {
 }
 
+/* ===== Hospitalización: mapa de jaulas ===== */
+.hospital-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.hospital-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 7.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.hospital-stat strong {
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+.hospital-stat span {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.hospital-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  gap: 1.25rem;
+  align-items: start;
+}
+.hospital-wards {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+.hospital-panel {
+  position: sticky;
+  top: 1rem;
+}
+.hospital-panel .badge,
+.hospital-panel .btn {
+  align-self: flex-start;
+}
+.hospital-pet-name {
+  font-size: 1.2rem;
+}
+.hospital-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.4rem 0.75rem;
+  font-size: 0.9rem;
+}
+.hospital-facts dt {
+  color: var(--text-muted);
+}
+.cage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.75rem;
+}
+.cage-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-height: 5.5rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 2px solid transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.cage-tile:hover,
+.cage-tile:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+.cage-selected {
+  border-color: var(--primary);
+}
+.cage-code {
+  font-weight: 700;
+}
+.cage-pet {
+  font-weight: 600;
+}
+.cage-status {
+  font-size: 0.8rem;
+}
+.cage-free {
+  background: var(--surface-strong);
+  border: 2px dashed var(--border);
+  color: var(--text-muted);
+}
+.cage-free.cage-selected {
+  border-color: var(--primary);
+}
+.cage-out {
+  background: rgba(31, 64, 112, 0.08);
+  color: var(--text-muted);
+}
+.cage-critical {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.cage-stable {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.cage-under_observation {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+.hospital-stat.cage-critical span,
+.hospital-stat.cage-stable span,
+.hospital-stat.cage-under_observation span {
+  color: inherit;
+}
+@media (max-width: 1100px) {
+  .hospital-layout {
+    grid-template-columns: 1fr;
+  }
+  .hospital-panel {
+    position: static;
+  }
+}
+
 /* ===== Pantallas pequeñas ===== */
 @media (max-width: 900px) {
   .staff-shell {
