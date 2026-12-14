@@ -55,6 +55,10 @@ function fieldErrorsOf(error: unknown): Errors {
 const roomOptions = (rooms: { id: number; room_number_name: string }[]) =>
   rooms.map((room) => ({ value: String(room.id), label: room.room_number_name }))
 
+/** `current` como valor del selector si sigue entre las opciones libres; si no, vacío. */
+const keepIfOffered = (options: { value: string }[], current: string | number | null) =>
+  current !== null && options.some((option) => option.value === String(current)) ? String(current) : ''
+
 /**
  * Acciones de recepción sobre una cita (FR_32–FR_36): confirmar asignando veterinario y
  * consultorio, reprogramar a otra franja (y, si hace falta, cambiar veterinario o consultorio en
@@ -66,7 +70,8 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
   const ownDay = toISODate(appointment.scheduled_start)
   const hasVet = appointment.veterinarian !== null
   const hasRoom = appointment.room !== null
-  const [date, setDate] = useState(ownDay)
+  // Se reprograma desde el día de la cita, o desde hoy si ya pasó: su día ya no tiene franjas.
+  const [date, setDate] = useState(() => (ownDay < todayISODate() ? todayISODate() : ownDay))
   const [chosen, setChosen] = useState<AvailableSlot | null>(null)
   const [vetId, setVetId] = useState('')
   const [roomId, setRoomId] = useState('')
@@ -92,6 +97,11 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
     .filter((slot) => mode !== 'assign' || slot.veterinarian !== appointment.veterinarian)
     .map((slot) => ({ value: slot.veterinarian, label: slot.veterinarian_name }))
   const assignRoomOptions = roomOptions(freeRooms.filter((room) => room.id !== appointment.room))
+  // Al confirmar se proponen el veterinario y el consultorio que ya se le asignaron a la
+  // solicitud (con «Asignar»), mientras sigan libres a su hora.
+  const confirmRoomOptions = roomOptions(freeRooms)
+  const vetToConfirm = vetId || keepIfOffered(vetOptions, appointment.veterinarian)
+  const roomToConfirm = roomId || keepIfOffered(confirmRoomOptions, appointment.room)
 
   // Reprogramar: con veterinario asignado, las franjas por veterinario (la del suyo primero y
   // sin la franja actual, que no cambiaría nada). Sin veterinario solo importa la hora: lo
@@ -136,8 +146,8 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
     event.preventDefault()
     const found: Errors = {}
     if (mode === 'confirm') {
-      if (!vetId) found.veterinarian = 'Elige el veterinario.'
-      if (!roomId) found.room = 'Elige el consultorio.'
+      if (!vetToConfirm) found.veterinarian = 'Elige el veterinario.'
+      if (!roomToConfirm) found.room = 'Elige el consultorio.'
     } else if (mode === 'reschedule') {
       if (!chosen) found.slot = 'Elige la nueva franja.'
       else if (hasRoom && !roomId) found.room = `${appointment.room_name} está ocupado a esa hora: elige otro consultorio.`
@@ -148,7 +158,7 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
     if (Object.keys(found).length > 0) return
 
     if (mode === 'confirm') {
-      run.mutate(() => confirmAppointment(appointment.id, { veterinarian: vetId, room: Number(roomId) }))
+      run.mutate(() => confirmAppointment(appointment.id, { veterinarian: vetToConfirm, room: Number(roomToConfirm) }))
     } else if (mode === 'reschedule') {
       if (!chosen) return
       const input: { scheduled_start: string; veterinarian?: string; room?: number } = {
@@ -179,8 +189,9 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
       onClose={onClose}
       footer={
         <>
+          {/* «Volver» y no «Cancelar»: aquí cancelar se leería como cancelar la cita. */}
           <Button variant="ghost" onClick={onClose}>
-            Cancelar
+            Volver
           </Button>
           <Button type="submit" form="appointment-action-form" loading={run.isPending} disabled={nothingAtStart}>
             {SUBMIT_LABEL[mode]}
@@ -218,14 +229,14 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
         ) : slots.isError ? (
           <Alert tone="error">{apiErrorMessage(slots.error)}</Alert>
         ) : mode === 'reschedule' ? (
-          <fieldset className="field">
+          <fieldset className="field slot-fieldset">
             <legend className="field-label">Nueva franja</legend>
             {vetGroups.length === 0 && times.length === 0 ? (
               <p className="muted">No hay franjas disponibles ese día. Prueba con otro día.</p>
             ) : hasVet ? (
               <div className="slot-groups">
                 {vetGroups.map((group) => (
-                  <div key={group.veterinarian} className="slot-group">
+                  <div key={group.veterinarian} className="slot-group" role="group" aria-label={group.name}>
                     <span className="slot-vet">
                       {group.name}
                       {group.veterinarian === appointment.veterinarian && ' (actual)'}
@@ -255,7 +266,7 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
               label="Veterinario"
               placeholder="Elige el veterinario"
               options={vetOptions}
-              value={vetId}
+              value={vetToConfirm}
               onChange={(event) => setVetId(event.target.value)}
               error={errors.veterinarian}
               autoFocus
@@ -263,8 +274,8 @@ export function AppointmentActionModal({ mode, appointment, onClose, onSaved }: 
             <Select
               label="Consultorio"
               placeholder="Elige el consultorio"
-              options={roomOptions(freeRooms)}
-              value={roomId}
+              options={confirmRoomOptions}
+              value={roomToConfirm}
               onChange={(event) => setRoomId(event.target.value)}
               error={errors.room}
             />

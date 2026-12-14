@@ -114,6 +114,7 @@ export function TimeOffFormModal({ vets, timeOff, onClose, onSaved }: Props) {
         <TextField
           label="Motivo (opcional)"
           placeholder="Ej.: cirugía programada, capacitación"
+          maxLength={255}
           value={input.reason ?? ''}
           onChange={(event) => set('reason', event.target.value)}
           error={errors.reason}

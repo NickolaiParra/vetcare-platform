@@ -96,7 +96,8 @@ class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
     @action(detail=False, methods=["get"])
     def me(self, request):
         """Ficha del propietario vinculado a esta cuenta, con sus mascotas (FR_30, US_OWNER_01)."""
-        owner = getattr(request.user, "owner_profile", None)
+        # Misma consulta que el detalle: mascotas y especies precargadas, sin una por mascota.
+        owner = services.owner_detail_queryset().filter(user=request.user).first()
         if owner is None:
             return _error(
                 "Tu cuenta no tiene una ficha de propietario vinculada.",

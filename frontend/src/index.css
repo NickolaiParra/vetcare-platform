@@ -1219,6 +1219,12 @@ a {
 }
 
 /* Selector de franjas horarias (solicitud de cita del propietario y agenda de recepción) */
+.slot-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
 .slot-groups {
   display: flex;
   flex-direction: column;

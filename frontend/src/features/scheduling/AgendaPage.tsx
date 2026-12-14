@@ -37,7 +37,8 @@ export function AgendaPage() {
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: schedulingQueryKeys.all })
       setDialog(null)
-      setNotice(`La cita de ${saved.pet_name} quedó cancelada y su franja vuelve a ofrecerse.`)
+      // Solo se ofrecen franjas futuras: la de una cita que ya pasó no vuelve a ofrecerse.
+      setNotice(`La cita de ${saved.pet_name} quedó cancelada${hasStarted(saved) ? '.' : ' y su franja vuelve a ofrecerse.'}`)
     },
   })
 
@@ -173,7 +174,7 @@ export function AgendaPage() {
             setDialog(null)
             const messages: Record<ActionMode, string> = {
               confirm: `Cita de ${saved.pet_name} confirmada con ${saved.veterinarian_name} en ${saved.room_name}.`,
-              reschedule: `Cita de ${saved.pet_name} reprogramada al ${formatDateTime(saved.scheduled_start)}.`,
+              reschedule: `Cita de ${saved.pet_name} reprogramada para el ${formatDateTime(saved.scheduled_start)}`,
               assign: `Cita de ${saved.pet_name} actualizada: ${saved.veterinarian_name ?? 'veterinario sin asignar'} · ${saved.room_name ?? 'consultorio sin asignar'}.`,
             }
             setNotice(messages[mode])
@@ -198,9 +199,9 @@ export function AgendaPage() {
         >
           {cancel.isError && <Alert tone="error">{apiErrorMessage(cancel.error)}</Alert>}
           <p>
-            {dialog.appointment.pet_name} · {formatDateTime(dialog.appointment.scheduled_start)}. La franja quedará
-            libre y volverá a ofrecerse a otras citas.
+            {dialog.appointment.pet_name} · {formatDateTime(dialog.appointment.scheduled_start)}
           </p>
+          {!hasStarted(dialog.appointment) && <p>La franja quedará libre y volverá a ofrecerse a otras citas.</p>}
         </Modal>
       )}
     </>

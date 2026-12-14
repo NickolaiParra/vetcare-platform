@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
 import { APPOINTMENT_STATUS_LABELS, SERVICE_TYPE_LABELS, type Appointment } from '../../api/scheduling'
 import { Button } from '../../components/Button'
@@ -32,7 +32,10 @@ const startOf = (appointment: Appointment) => new Date(appointment.scheduled_sta
  */
 export function MyAppointmentsPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const appointments = useMyAppointments()
+  // Aviso que deja la solicitud de cita al volver aquí.
+  const notice = (location.state as { notice?: string } | null)?.notice
 
   if (appointments.isPending) return <Spinner />
   if (appointments.isError) return <Alert tone="error">{apiErrorMessage(appointments.error)}</Alert>
@@ -57,6 +60,11 @@ export function MyAppointmentsPage() {
         subtitle="Tus solicitudes y citas en la clínica. La recepción confirma las pendientes y les asigna veterinario y consultorio."
         actions={requestButton}
       />
+      {notice && (
+        <div className="page-notice">
+          <Alert tone="success">{notice}</Alert>
+        </div>
+      )}
       {appointments.data.length === 0 ? (
         <Card>
           <div className="empty-state">

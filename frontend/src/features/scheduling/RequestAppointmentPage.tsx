@@ -7,6 +7,7 @@ import { Button } from '../../components/Button'
 import { Alert, Card, Spinner } from '../../components/Feedback'
 import { Form, Select, TextArea, TextField } from '../../components/Form'
 import { PageHeader } from '../../components/PageHeader'
+import { formatDateTime } from '../clients/format'
 import { useMyOwnerProfile } from '../clients/hooks'
 import { sameInstant, uniqueSlotTimes } from './appointment'
 import { todayISODate } from './format'
@@ -52,6 +53,8 @@ export function RequestAppointmentPage() {
     () => (profile.data?.pets ?? []).filter((pet) => pet.status === 'ACTIVE'),
     [profile.data],
   )
+  // Con una sola mascota activa no hay nada que escoger: se propone esa.
+  const chosenPet = petId || (activePets.length === 1 ? activePets[0].id : '')
 
   const slots = useAvailableSlots(
     { date, service_type: serviceType || 'GENERAL_CONSULTATION' },
@@ -62,15 +65,18 @@ export function RequestAppointmentPage() {
   const request = useMutation({
     mutationFn: (chosen: AvailableSlot) =>
       createAppointment({
-        pet: petId,
+        pet: chosenPet,
         service_type: serviceType as ServiceType,
         scheduled_start: chosen.start,
         initial_reason: reason.trim(),
       }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: schedulingQueryKeys.all })
-      // La nueva solicitud queda PENDING y aparece en Mis citas.
-      navigate('/portal/citas')
+      // La nueva solicitud queda PENDING y aparece en Mis citas. `replace` para que «atrás» no
+      // vuelva al formulario ya enviado.
+      const when = formatDateTime(saved.scheduled_start)
+      const notice = `Solicitud enviada para ${saved.pet_name} (${when}). Queda pendiente hasta que la recepción la confirme.`
+      navigate('/portal/citas', { replace: true, state: { notice } })
     },
     onError: (error) => {
       const found = fieldErrorsOf(error)
@@ -86,7 +92,7 @@ export function RequestAppointmentPage() {
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     const found: Errors = {}
-    if (!petId) found.pet = 'Elige la mascota.'
+    if (!chosenPet) found.pet = 'Elige la mascota.'
     if (!serviceType) found.service_type = 'Elige el tipo de servicio.'
     if (!slot) found.slot = 'Elige una hora disponible.'
     setErrors(found)
@@ -126,7 +132,7 @@ export function RequestAppointmentPage() {
                     value: pet.id,
                     label: `${pet.name} (${pet.species.species_name})`,
                   }))}
-                  value={petId}
+                  value={chosenPet}
                   onChange={(event) => setPetId(event.target.value)}
                   error={errors.pet}
                   autoFocus
@@ -156,7 +162,7 @@ export function RequestAppointmentPage() {
                 />
               </div>
 
-              <fieldset className="field">
+              <fieldset className="field slot-fieldset">
                 <legend className="field-label">Horas disponibles</legend>
                 {!serviceType ? (
                   <p className="muted">Elige el tipo de servicio para ver las horas disponibles.</p>
@@ -180,7 +186,7 @@ export function RequestAppointmentPage() {
 
               <TextArea
                 label="Motivo de la consulta (opcional)"
-                placeholder="Ej.: Ginny lleva dos días sin comer bien"
+                placeholder="Ej.: lleva dos días sin comer bien"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 error={errors.initial_reason}
