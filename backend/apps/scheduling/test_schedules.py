@@ -47,6 +47,17 @@ def vet():
     )
 
 
+@pytest.fixture
+def otro_vet():
+    return accounts.create_user(
+        email="luis.mora@vetcare.co",
+        password=PASSWORD,
+        first_name="Luis",
+        last_name="Mora",
+        roles=[RoleName.VETERINARIAN],
+    )
+
+
 def schedule_payload(vet, **overrides):
     data = {
         "veterinarian": str(vet.id),
@@ -68,12 +79,12 @@ def time_off_payload(vet, **overrides):
     return {**data, **overrides}
 
 
-# --- Permisos (solo el administrador define horarios y ausencias, FR_37) -----------------
+# --- Permisos (el administrador define horarios y ausencias; la recepción los ve, FR_37) ---
 
 
 @pytest.mark.parametrize(
     "role",
-    [RoleName.VETERINARIAN, RoleName.RECEPTIONIST, RoleName.ASSISTANT, RoleName.OWNER],
+    [RoleName.VETERINARIAN, RoleName.ASSISTANT, RoleName.OWNER],
 )
 def test_solo_el_administrador_usa_la_api(role, vet):
     client = client_for(role)
@@ -81,6 +92,24 @@ def test_solo_el_administrador_usa_la_api(role, vet):
     assert client.get(TIME_OFF).status_code == 403
     assert client.post(SCHEDULES, schedule_payload(vet), format="json").status_code == 403
     assert client.post(TIME_OFF, time_off_payload(vet), format="json").status_code == 403
+
+
+def test_la_recepcion_ve_horarios_y_ausencias_pero_no_los_edita(admin, vet):
+    bloque = admin.post(SCHEDULES, schedule_payload(vet), format="json").json()
+    ausencia = admin.post(TIME_OFF, time_off_payload(vet), format="json").json()
+    recepcion = client_for(RoleName.RECEPTIONIST)
+
+    assert recepcion.get(SCHEDULES).json()["count"] == 1
+    assert recepcion.get(TIME_OFF).json()["count"] == 1
+    assert recepcion.get(f"{SCHEDULES}{bloque['id']}/").status_code == 200
+    assert recepcion.get(f"{TIME_OFF}{ausencia['id']}/").status_code == 200
+
+    assert recepcion.post(SCHEDULES, schedule_payload(vet), format="json").status_code == 403
+    assert recepcion.post(TIME_OFF, time_off_payload(vet), format="json").status_code == 403
+    url = f"{SCHEDULES}{bloque['id']}/"
+    assert recepcion.patch(url, {"end_time": "13:00"}, format="json").status_code == 403
+    assert recepcion.delete(url).status_code == 403
+    assert recepcion.delete(f"{TIME_OFF}{ausencia['id']}/").status_code == 403
 
 
 def test_sin_sesion_no_hay_acceso():
@@ -151,6 +180,43 @@ def test_editar_y_borrar_bloque_de_horario(admin, vet):
 def test_bloque_de_horario_invalido(admin, vet, campo, valor):
     response = admin.post(SCHEDULES, schedule_payload(vet, **{campo: valor}), format="json")
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "inicio,fin",
+    [("10:00", "14:00"), ("07:00", "09:00"), ("09:00", "11:00"), ("07:00", "13:00")],
+)
+def test_bloques_solapados_el_mismo_dia(admin, vet, inicio, fin):
+    assert admin.post(SCHEDULES, schedule_payload(vet), format="json").status_code == 201
+    response = admin.post(
+        SCHEDULES, schedule_payload(vet, start_time=inicio, end_time=fin), format="json"
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+    assert VeterinarianSchedule.objects.filter(veterinarian=vet).count() == 1
+
+
+def test_bloques_contiguos_o_en_otro_dia_si_se_permiten(admin, vet, otro_vet):
+    assert admin.post(SCHEDULES, schedule_payload(vet), format="json").status_code == 201
+    contiguo = schedule_payload(vet, start_time="12:00", end_time="18:00")
+    assert admin.post(SCHEDULES, contiguo, format="json").status_code == 201
+    otro_dia = schedule_payload(vet, day_of_week=1)
+    assert admin.post(SCHEDULES, otro_dia, format="json").status_code == 201
+    otro_veterinario = schedule_payload(otro_vet)
+    assert admin.post(SCHEDULES, otro_veterinario, format="json").status_code == 201
+
+
+def test_editar_un_bloque_sin_solaparlo(admin, vet):
+    manana = admin.post(SCHEDULES, schedule_payload(vet), format="json").json()
+    tarde = schedule_payload(vet, start_time="14:00", end_time="18:00")
+    admin.post(SCHEDULES, tarde, format="json")
+    url = f"{SCHEDULES}{manana['id']}/"
+
+    # Ampliar el bloque sobre sí mismo está bien; invadir el de la tarde, no.
+    assert admin.patch(url, {"start_time": "07:00"}, format="json").status_code == 200
+    choque = admin.patch(url, {"end_time": "15:00"}, format="json")
+    assert choque.status_code == 400
+    assert choque.json()["code"] == "business_rule"
 
 
 def test_el_horario_solo_es_para_veterinarios(admin):
