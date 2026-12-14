@@ -12,8 +12,7 @@ from .base import MIDDLEWARE, env_list
 DEBUG = False
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
-# El frontend (nginx) reenvía /api y /admin a este servicio por la red privada de Railway; el
-# proxy de Railway termina el HTTPS y avisa con X-Forwarded-Proto.
+# El proxy de Railway termina el HTTPS y avisa con X-Forwarded-Proto.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 SESSION_COOKIE_SECURE = True
@@ -47,3 +46,10 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
 }
+
+# Frontend compilado (Dockerfile de la raíz): WhiteNoise sirve sus archivos desde la raíz del
+# dominio y config.urls devuelve index.html en las rutas de la SPA.
+FRONTEND_DIST = os.environ.get("FRONTEND_DIST", "")
+if FRONTEND_DIST:
+    WHITENOISE_ROOT = FRONTEND_DIST
+    WHITENOISE_INDEX_FILE = True
