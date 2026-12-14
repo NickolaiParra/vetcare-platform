@@ -73,3 +73,33 @@ export async function dischargePatient(id: string, input: DischargeInput): Promi
   const { data } = await api.post<Hospitalization>(`/hospitalization/hospitalizations/${id}/discharge/`, input)
   return data
 }
+
+/** Una ronda o un cambio de estado de la internación (FR_45, FR_46, BR_24). */
+export interface TimelineEvent {
+  kind: 'ROUND' | 'STATUS'
+  at: string
+  by: string
+  notes: string
+  /** null en el estado inicial, al ingresar. */
+  previous_status: HealthStatus | null
+  new_status: HealthStatus | null
+}
+
+export async function getTimeline(id: string): Promise<TimelineEvent[]> {
+  const { data } = await api.get<TimelineEvent[]>(`/hospitalization/hospitalizations/${id}/timeline/`)
+  return data
+}
+
+/** Anota una ronda. Veterinario o asistente. */
+export async function recordRound(id: string, notes: string): Promise<TimelineEvent> {
+  const { data } = await api.post<TimelineEvent>(`/hospitalization/hospitalizations/${id}/rounds/`, { notes })
+  return data
+}
+
+/** Cambia el estado del paciente; queda en la bitácora. Solo el veterinario. */
+export async function changeStatus(id: string, newStatus: HealthStatus): Promise<Hospitalization> {
+  const { data } = await api.post<Hospitalization>(`/hospitalization/hospitalizations/${id}/status/`, {
+    new_status: newStatus,
+  })
+  return data
+}

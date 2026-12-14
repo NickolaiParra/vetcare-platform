@@ -612,6 +612,13 @@ def _seed_appointments(owners: list[Owner], staff: dict[str, User], rooms: list[
             (day, 10, 30, AppointmentStatus.COMPLETED if i else AppointmentStatus.NO_SHOW, True),
             (day, 15, 0, AppointmentStatus.CANCELLED, True),
         ]
+    if today.weekday() < 6:
+        # Hoy: citas confirmadas de la mañana para «Mi agenda» del veterinario.
+        plan += [
+            (today, 9, 0, AppointmentStatus.CONFIRMED, True),
+            (today, 11, 0, AppointmentStatus.CONFIRMED, True),
+            (today, 11, 30, AppointmentStatus.CONFIRMED, True),
+        ]
     for i, day in enumerate(upcoming):
         plan += [
             (day, 8, 30, AppointmentStatus.CONFIRMED, True),
@@ -663,21 +670,54 @@ def _seed_appointments(owners: list[Owner], staff: dict[str, User], rooms: list[
 
 
 def _seed_hospitalizations(pets: dict[str, Pet], staff: dict[str, User]) -> None:
-    """Tres pacientes internados, uno en cada estado, en jaulas libres de su sala."""
+    """Tres pacientes internados, uno en cada estado, en jaulas libres de su sala, con sus
+    rondas y cambios de estado (T33)."""
     vet = staff["veterinario@vetcare.local"]
+    assistant = staff["asistente@vetcare.local"]
     now = timezone.now()
+    # (mascota, sala, estado al ingresar, motivo, horas desde el ingreso,
+    #  [(horas atrás, estado nuevo)], [(horas atrás, quién, nota de ronda)])
     stays = [
         (
             "Thor",
             "P-",
-            HealthStatus.UNDER_OBSERVATION,
+            HealthStatus.CRITICAL,
             "Dolor agudo de cadera, manejo del dolor",
             30,
+            [(18, HealthStatus.UNDER_OBSERVATION)],
+            [
+                (26, assistant, "Dolor 7/10 al moverse. Se aplicó analgesia según indicación."),
+                (19, vet, "Responde al meloxicam; dolor 4/10. Pasa a observación."),
+                (6, assistant, "Caminó unos pasos con apoyo. Comió la mitad de la ración."),
+            ],
         ),
-        ("Max", "P-", HealthStatus.CRITICAL, "Gastroenteritis con deshidratación moderada", 20),
-        ("Luna", "G-", HealthStatus.STABLE, "Rinotraqueítis, nebulizaciones cada 8 horas", 44),
+        (
+            "Max",
+            "P-",
+            HealthStatus.CRITICAL,
+            "Gastroenteritis con deshidratación moderada",
+            20,
+            [],
+            [
+                (16, assistant, "Dos vómitos en la noche. Fluidos a goteo constante."),
+                (4, vet, "Sigue deshidratado (TLLC 3 s). Se mantiene en crítico."),
+            ],
+        ),
+        (
+            "Luna",
+            "G-",
+            HealthStatus.UNDER_OBSERVATION,
+            "Rinotraqueítis, nebulizaciones cada 8 horas",
+            44,
+            [(20, HealthStatus.STABLE)],
+            [
+                (36, assistant, "Nebulización de la mañana sin problemas. Secreción nasal leve."),
+                (21, vet, "Respira mejor y ya come sola. Pasa a estable."),
+                (8, assistant, "Nebulización hecha. Temperatura 38.4 °C."),
+            ],
+        ),
     ]
-    for name, prefix, status, reason, hours_ago in stays:
+    for name, prefix, status, reason, hours_ago, changes, rounds in stays:
         cage = (
             Cage.objects.filter(cage_code__startswith=prefix, occupancy_status=CageStatus.FREE)
             .order_by("cage_code")
@@ -685,13 +725,27 @@ def _seed_hospitalizations(pets: dict[str, Pet], staff: dict[str, User]) -> None
         )
         if cage is None:
             continue
-        hospitalization.admit(
+        stay = hospitalization.admit(
             pet=pets[name],
             cage=cage,
             initial_status=status,
             veterinarian=vet,
             admission_reason=reason,
             admission_date=now - timedelta(hours=hours_ago),
+        )
+        for changed_hours_ago, new_status in changes:
+            change = hospitalization.change_status(stay, veterinarian=vet, new_status=new_status)
+            StatusChange.objects.filter(pk=change.pk).update(
+                changed_at=now - timedelta(hours=changed_hours_ago)
+            )
+        RoundObservation.objects.bulk_create(
+            RoundObservation(
+                hospitalization=stay,
+                staff_user=user,
+                notes=notes,
+                observed_at=now - timedelta(hours=observed_hours_ago),
+            )
+            for observed_hours_ago, user, notes in rounds
         )
 
 

@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import { useState, type FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { apiErrorMessage } from '../../api/client'
 import { openConsultation } from '../../api/clinical'
+import { completeAppointment } from '../../api/scheduling'
 import { Button } from '../../components/Button'
 import { Alert, Spinner } from '../../components/Feedback'
 import { Form } from '../../components/Form'
@@ -33,6 +34,9 @@ export function NewConsultationPage() {
   const { petId = '' } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  // Si se abrió desde Mi agenda, la cita queda atendida al guardar la consulta.
+  const [searchParams] = useSearchParams()
+  const appointmentId = searchParams.get('cita')
   const form = useConsultationForm(petId)
   const [draft, setDraft] = useState(emptyConsultation)
   const [errors, setErrors] = useState<ConsultationErrors>({})
@@ -50,10 +54,20 @@ export function NewConsultationPage() {
         toConsultationInput(draft, form.data?.species_fields ?? []),
         lines.map(toPrescriptionInput),
       ),
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
       queryClient.invalidateQueries({ queryKey: clinicalQueryKeys.history(petId) })
       queryClient.invalidateQueries({ queryKey: ['inventory'] })
-      navigate(`/historias/consultas/${saved.id}`, { replace: true, state: { notice: 'La consulta quedó guardada.' } })
+      let notice = 'La consulta quedó guardada.'
+      if (appointmentId) {
+        try {
+          await completeAppointment(appointmentId)
+          notice = 'La consulta quedó guardada y la cita, atendida.'
+        } catch (error) {
+          notice = `La consulta quedó guardada, pero la cita no se pudo marcar como atendida: ${apiErrorMessage(error)}`
+        }
+        queryClient.invalidateQueries({ queryKey: ['scheduling'] })
+      }
+      navigate(`/historias/consultas/${saved.id}`, { replace: true, state: { notice } })
     },
     onError: (error) => {
       const parsed = consultationApiErrors(error)

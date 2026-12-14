@@ -960,3 +960,56 @@ def owner_reschedule_appointment(
         lambda: notify_reception_owner_change(appointment, "reprogramó", previous_start)
     )
     return appointment
+
+
+# --- Agenda del veterinario (T33): atender y registrar inasistencia ------------------------
+
+# Lo que ve el veterinario en su agenda: las citas confirmadas y las ya cerradas del día.
+VET_AGENDA_STATUSES = (
+    AppointmentStatus.CONFIRMED,
+    AppointmentStatus.COMPLETED,
+    AppointmentStatus.NO_SHOW,
+)
+
+
+def vet_agenda(veterinarian: User, day: date) -> QuerySet[Appointment]:
+    """Citas del veterinario ese día, por hora."""
+    return appointment_queryset(day=day).filter(
+        veterinarian=veterinarian, status__in=VET_AGENDA_STATUSES
+    )
+
+
+def _check_can_close(appointment: Appointment, now: datetime) -> None:
+    if appointment.status != AppointmentStatus.CONFIRMED:
+        raise BusinessRuleError(
+            f"La cita está {appointment.get_status_display().lower()}: solo se cierra una "
+            "confirmada."
+        )
+
+
+@transaction.atomic
+def complete_appointment(*, appointment_id, now: datetime | None = None) -> Appointment:
+    """El veterinario atendió la cita: queda completada. No se puede antes del día de la cita."""
+    now = now or timezone.now()
+    appointment = _lock_appointment(appointment_id)
+    _check_can_close(appointment, now)
+    if timezone.localtime(appointment.scheduled_start).date() > timezone.localtime(now).date():
+        raise BusinessRuleError("La cita es de otro día: se atiende el día que está agendada.")
+    appointment.status = AppointmentStatus.COMPLETED
+    appointment.save(update_fields=["status"])
+    return appointment
+
+
+@transaction.atomic
+def mark_no_show(*, appointment_id, now: datetime | None = None) -> Appointment:
+    """La mascota no llegó: solo cuando la hora de la cita ya pasó."""
+    now = now or timezone.now()
+    appointment = _lock_appointment(appointment_id)
+    _check_can_close(appointment, now)
+    if appointment.scheduled_start > now:
+        raise BusinessRuleError(
+            "La cita aún no empieza: espera a su hora para marcar inasistencia."
+        )
+    appointment.status = AppointmentStatus.NO_SHOW
+    appointment.save(update_fields=["status"])
+    return appointment
