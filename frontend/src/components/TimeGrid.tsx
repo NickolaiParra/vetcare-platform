@@ -139,10 +139,17 @@ export function TimeGrid({
     onSelectRange(current.column, start, end)
   }
 
-  const position = (lane = 0, lanes = 1) => ({
-    left: `calc(${(lane / lanes) * 100}% + 2px)`,
-    width: `calc(${100 / lanes}% - 4px)`,
-  })
+  // Los carriles de una misma columna van pegados entre sí; solo hay margen contra los bordes
+  // de la columna, para que se lea dónde termina un día (o un veterinario) y empieza el otro.
+  const position = (lane = 0, lanes = 1) => {
+    const leftGap = lane === 0 ? 4 : 0
+    const rightGap = lane === lanes - 1 ? 4 : 0
+    return {
+      left: `calc(${(lane / lanes) * 100}% + ${leftGap}px)`,
+      width: `calc(${100 / lanes}% - ${leftGap + rightGap}px)`,
+      borderRadius: lanes === 1 ? 6 : `${lane === 0 ? 6 : 0}px ${lane === lanes - 1 ? 6 : 0}px ${lane === lanes - 1 ? 6 : 0}px ${lane === 0 ? 6 : 0}px`,
+    }
+  }
 
   return (
     <div className="tg-scroll">

@@ -1290,7 +1290,7 @@ a {
   align-items: center;
   gap: 0.1rem;
   padding: 0.55rem 0.4rem;
-  border-left: 1px solid var(--border);
+  border-left: 2px solid rgba(31, 64, 112, 0.3);
   text-align: center;
 }
 .tg-head-label {
@@ -1320,7 +1320,7 @@ a {
 }
 .tg-col {
   position: relative;
-  border-left: 1px solid var(--border);
+  border-left: 2px solid rgba(31, 64, 112, 0.3);
   background-color: #eef2f7;
   background-image: linear-gradient(to bottom, rgba(31, 64, 112, 0.1) 1px, transparent 1px);
   touch-action: pan-x;
@@ -1372,6 +1372,7 @@ a {
   border: 0;
   border-left: 4px solid currentColor;
   border-radius: 6px;
+  box-sizing: border-box;
   overflow: hidden;
   font: inherit;
   text-align: left;
