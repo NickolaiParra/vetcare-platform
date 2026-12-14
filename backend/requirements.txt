@@ -5,3 +5,5 @@ drf-spectacular==0.30.0
 django-cors-headers==4.7.0
 psycopg[binary]==3.2.13
 argon2-cffi==25.1.0
+gunicorn==23.0.0
+whitenoise==6.9.0
