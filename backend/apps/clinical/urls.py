@@ -15,5 +15,6 @@ urlpatterns = [
         name="pet-vaccinations",
     ),
     path("vaccines/", views.available_vaccines, name="available-vaccines"),
+    path("my-pets/<uuid:pet_id>/summary/", views.my_pet_summary, name="my-pet-summary"),
     *router.urls,
 ]

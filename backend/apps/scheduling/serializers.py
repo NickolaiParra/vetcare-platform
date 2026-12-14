@@ -256,3 +256,10 @@ class AssignAppointmentSerializer(serializers.Serializer):
         if not attrs:
             raise serializers.ValidationError("Indica el veterinario o el consultorio a asignar.")
         return attrs
+
+
+class OwnerRescheduleSerializer(serializers.Serializer):
+    """Reprogramación por el propietario (FR_40): solo la nueva franja de inicio. Veterinario y
+    consultorio los vuelve a asignar la recepción al confirmar."""
+
+    scheduled_start = serializers.DateTimeField()

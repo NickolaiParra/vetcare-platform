@@ -180,3 +180,36 @@ export async function getPatientHistory(petId: string): Promise<PatientHistory> 
   const { data } = await api.get<PatientHistory>(`/clinical/pets/${petId}/history/`)
   return data
 }
+
+/** Resumen médico de una mascota para su propietario (portal, US_OWNER_02). */
+export interface OwnerPetSummary {
+  patient: PatientHistory['patient']
+  consultations: {
+    id: string
+    consultation_date: string
+    veterinarian: string
+    reason_for_visit: string
+    weight: string | null
+    diagnosis: string
+    treatment: string
+  }[]
+  vaccinations: {
+    id: string
+    vaccine: string
+    target_disease: string
+    administered_date: string
+    next_due_date: string | null
+  }[]
+  /** Hospitalización en curso, o null si la mascota no está hospitalizada. */
+  hospitalization: {
+    admission_date: string
+    admission_reason: string
+    current_status: string
+    current_status_label: string
+  } | null
+}
+
+export async function getMyPetSummary(petId: string): Promise<OwnerPetSummary> {
+  const { data } = await api.get<OwnerPetSummary>(`/clinical/my-pets/${petId}/summary/`)
+  return data
+}

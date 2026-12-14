@@ -27,6 +27,7 @@ from .serializers import (
     AvailableSlotsQuerySerializer,
     AvailableSlotsSerializer,
     ConfirmAppointmentSerializer,
+    OwnerRescheduleSerializer,
     RescheduleAppointmentSerializer,
     VeterinarianScheduleSerializer,
     VeterinarianTimeOffSerializer,
@@ -213,8 +214,13 @@ def available_slots(request):
     validated = query.validated_data
     service_type = validated["service_type"]
     exclude_appointment = validated.get("exclude_appointment")
-    if exclude_appointment is not None and not has_any_role(request, [RoleName.RECEPTIONIST]):
-        raise PermissionDenied("Solo la recepción puede apartar una cita del cálculo.")
+    # La recepción aparta cualquier cita; el propietario, solo una suya al reprogramarla (FR_40).
+    if (
+        exclude_appointment is not None
+        and not has_any_role(request, [RoleName.RECEPTIONIST])
+        and exclude_appointment.owner.user_id != request.user.pk
+    ):
+        raise PermissionDenied("Solo puedes apartar del cálculo una cita tuya.")
     slot_duration = services.slot_duration_for(service_type)
     slots = services.available_slots(
         day=validated["date"],
@@ -293,7 +299,11 @@ def available_slots(request):
             "La nueva franja debe estar ofrecida para el veterinario resultante (o para "
             "cualquiera si la cita no tiene) y el consultorio resultante libre en ella, sin "
             "doble reserva (BR_17). Para reasignar sin cambiar la franja, usa assign. 409 "
-            "(appointment_changed) si otra recepción movió la cita mientras tanto."
+            "(appointment_changed) si otra recepción movió la cita mientras tanto. El "
+            "propietario también puede reprogramar sus propias citas (FR_40): solo envía "
+            "scheduled_start, la franja debe estar ofrecida para cualquier veterinario y la "
+            "cita vuelve a quedar pendiente, sin veterinario ni consultorio, para que la "
+            "recepción la confirme."
         ),
         request=RescheduleAppointmentSerializer,
         responses={
@@ -324,7 +334,8 @@ def available_slots(request):
         summary="Cancelar una cita",
         description=(
             "Cancela una cita pendiente o confirmada (FR_34); su franja vuelve a ofrecerse en "
-            "available-slots (BR_20)."
+            "available-slots (BR_20). El propietario puede cancelar las suyas antes de que "
+            "empiecen (FR_41); la recepción recibe un aviso."
         ),
         responses={
             200: AppointmentSerializer,
@@ -356,15 +367,28 @@ class AppointmentViewSet(
         "list": [RoleName.RECEPTIONIST],
         "retrieve": [RoleName.RECEPTIONIST],
         "confirm": [RoleName.RECEPTIONIST],
-        "reschedule": [RoleName.RECEPTIONIST],
+        # El propietario reprograma y cancela sus propias citas (T43, FR_40, FR_41).
+        "reschedule": [RoleName.RECEPTIONIST, RoleName.OWNER],
         "assign": [RoleName.RECEPTIONIST],
-        "cancel": [RoleName.RECEPTIONIST],
+        "cancel": [RoleName.RECEPTIONIST, RoleName.OWNER],
     }
     serializer_class = AppointmentSerializer
+
+    def _as_owner(self) -> bool:
+        """La petición actúa como propietario: tiene ese rol y no el de recepción."""
+        return has_any_role(self.request, [RoleName.OWNER]) and not has_any_role(
+            self.request, [RoleName.RECEPTIONIST]
+        )
 
     def get_queryset(self):
         # Los filtros son de los listados; las acciones sobre una cita la buscan solo por id.
         if self.action not in ("list", "mine"):
+            if self._as_owner():
+                # El propietario solo encuentra sus citas: las de otros responden 404.
+                owner = getattr(self.request.user, "owner_profile", None)
+                if owner is None:
+                    return services.appointment_queryset().none()
+                return services.appointment_queryset(owner=owner)
             return services.appointment_queryset()
         query = AppointmentListQuerySerializer(data=self.request.query_params)
         query.is_valid(raise_exception=True)
@@ -419,6 +443,18 @@ class AppointmentViewSet(
         """Reprograma una cita a una nueva franja y, opcionalmente, le cambia veterinario y/o
         consultorio en la misma operación (FR_33, FR_36)."""
         appointment = self.get_object()
+        if self._as_owner():
+            data = OwnerRescheduleSerializer(data=request.data)
+            data.is_valid(raise_exception=True)
+            try:
+                appointment = services.owner_reschedule_appointment(
+                    owner_user=request.user,
+                    appointment_id=appointment.pk,
+                    **data.validated_data,
+                )
+            except BusinessRuleError as exc:
+                raise _business_error(exc) from exc
+            return Response(AppointmentSerializer(appointment).data)
         data = RescheduleAppointmentSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         try:
@@ -448,7 +484,12 @@ class AppointmentViewSet(
         """Cancela una cita pendiente o confirmada (FR_34); la franja se libera (BR_20)."""
         appointment = self.get_object()
         try:
-            appointment = services.cancel_appointment(appointment_id=appointment.pk)
+            if self._as_owner():
+                appointment = services.owner_cancel_appointment(
+                    owner_user=request.user, appointment_id=appointment.pk
+                )
+            else:
+                appointment = services.cancel_appointment(appointment_id=appointment.pk)
         except BusinessRuleError as exc:
             raise _business_error(exc) from exc
         return Response(AppointmentSerializer(appointment).data)

@@ -313,3 +313,52 @@ class PatientHistorySerializer(serializers.Serializer):
     patient = PatientSerializer()
     consultations = ConsultationSerializer(many=True)
     vaccinations = VaccinationSerializer(many=True)
+
+
+# --- Resumen médico del portal del propietario (US_OWNER_02) ----------------------------
+
+
+class OwnerConsultationSerializer(serializers.ModelSerializer):
+    """Lo que el propietario ve de una consulta: motivo, diagnóstico y tratamiento. Los signos
+    vitales y las notas internas quedan para el personal clínico."""
+
+    veterinarian = serializers.CharField(source="veterinarian.get_full_name")
+
+    class Meta:
+        model = ConsultationRecord
+        fields = [
+            "id",
+            "consultation_date",
+            "veterinarian",
+            "reason_for_visit",
+            "weight",
+            "diagnosis",
+            "treatment",
+        ]
+        read_only_fields = fields
+
+
+class OwnerVaccinationSerializer(serializers.ModelSerializer):
+    vaccine = serializers.CharField(source="vaccine.item.name")
+    target_disease = serializers.CharField(source="vaccine.target_disease")
+
+    class Meta:
+        model = Vaccination
+        fields = ["id", "vaccine", "target_disease", "administered_date", "next_due_date"]
+        read_only_fields = fields
+
+
+class OwnerHospitalizationSerializer(serializers.Serializer):
+    admission_date = serializers.DateTimeField()
+    admission_reason = serializers.CharField()
+    current_status = serializers.CharField()
+    current_status_label = serializers.CharField(source="get_current_status_display")
+
+
+class OwnerPetSummarySerializer(serializers.Serializer):
+    """Resumen médico de una mascota para su propietario (US_OWNER_02)."""
+
+    patient = PatientSerializer()
+    consultations = OwnerConsultationSerializer(many=True)
+    vaccinations = OwnerVaccinationSerializer(many=True)
+    hospitalization = OwnerHospitalizationSerializer(allow_null=True)
