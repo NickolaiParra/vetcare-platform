@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from apps.accounts.models import RoleName
 from apps.accounts.permissions import HasRole, RoleActionPermission
+from apps.accounts.serializers import ErrorSerializer
 from apps.accounts.services import BusinessRuleError
 
 from . import services
@@ -59,6 +60,15 @@ class SpeciesViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             )
         ],
     ),
+    me=extend_schema(
+        summary="Mi ficha de propietario",
+        description=(
+            "Ficha del propietario dueño de esta cuenta del portal, con sus mascotas: la usa el "
+            "portal para escoger la mascota al solicitar cita (FR_30, US_OWNER_01). Solo el rol "
+            "propietario."
+        ),
+        responses={200: OwnerSerializer, 404: ErrorSerializer},
+    ),
 )
 class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """Registro y búsqueda de propietarios y sus mascotas (FR_16, FR_18, FR_25, BR_08, BR_09).
@@ -68,12 +78,13 @@ class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
 
     permission_classes = [RoleActionPermission]
     # Todo el personal clínico busca y consulta (FR_25); solo recepción y administración
-    # registran (US_RECEPTIONIST_01).
+    # registran (US_RECEPTIONIST_01). El portal solo lee la ficha propia (FR_30).
     role_permissions = {
         "list": STAFF_ROLES,
         "retrieve": STAFF_ROLES,
         "create": REGISTRATION_ROLES,
         "pets": REGISTRATION_ROLES,
+        "me": [RoleName.OWNER],
     }
     serializer_class = OwnerSerializer
 
@@ -81,6 +92,19 @@ class OwnerViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
         if self.action == "list":
             return services.search_owners(self.request.query_params.get("search", ""))
         return services.owner_detail_queryset()
+
+    @action(detail=False, methods=["get"])
+    def me(self, request):
+        """Ficha del propietario vinculado a esta cuenta, con sus mascotas (FR_30, US_OWNER_01)."""
+        # Misma consulta que el detalle: mascotas y especies precargadas, sin una por mascota.
+        owner = services.owner_detail_queryset().filter(user=request.user).first()
+        if owner is None:
+            return _error(
+                "Tu cuenta no tiene una ficha de propietario vinculada.",
+                "not_found",
+                status.HTTP_404_NOT_FOUND,
+            )
+        return Response(OwnerSerializer(owner).data)
 
     def create(self, request):
         data = OwnerWriteSerializer(data=request.data)

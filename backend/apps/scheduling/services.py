@@ -9,11 +9,12 @@ from datetime import date, datetime, time, timedelta
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, connection, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from apps.accounts.models import RoleName, User
 from apps.accounts.services import BusinessRuleError
-from apps.clients.models import Pet, PetStatus
+from apps.clients.models import Owner, Pet, PetStatus
 
 from .models import (
     Appointment,
@@ -565,11 +566,24 @@ def request_appointment(
 # --- Gestión de citas en recepción (T26, FR_32–FR_36, BR_17, BR_20) ----------------------------
 
 
-def appointment_queryset():
-    """Citas para la recepción: todas, con la más próxima primero (FR_32–FR_34)."""
-    return Appointment.objects.select_related("pet", "owner", "veterinarian", "room").order_by(
-        "scheduled_start"
-    )
+def appointment_queryset(
+    *, status: str | None = None, day: date | None = None, owner: Owner | None = None
+) -> QuerySet[Appointment]:
+    """Citas con la más próxima primero (FR_32–FR_34). Filtros opcionales: estado (p. ej. las
+    solicitudes pendientes), día de inicio en hora local — la agenda diaria de la recepción
+    (T27) pide solo ese día en vez de todo el historial — y propietario (Mis citas del
+    portal)."""
+    queryset = Appointment.objects.select_related(
+        "pet", "owner", "veterinarian", "room"
+    ).order_by("scheduled_start")
+    if status:
+        queryset = queryset.filter(status=status)
+    if day is not None:
+        day_start, day_end = _day_bounds(day)
+        queryset = queryset.filter(scheduled_start__gte=day_start, scheduled_start__lt=day_end)
+    if owner is not None:
+        queryset = queryset.filter(owner=owner)
+    return queryset
 
 
 class AppointmentChangedError(BusinessRuleError):

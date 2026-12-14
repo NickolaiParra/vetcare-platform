@@ -335,8 +335,10 @@ def test_la_franja_debe_ser_una_ofrecida(owner_client, pet, vet, room, escenario
         add_schedule(vet, day, (8, 0), (12, 0))
         start = at(day, 10, 15)  # la rejilla de 30 min solo tiene 10:00 y 10:30
     elif escenario == "pasada":
-        add_schedule(vet, day - timedelta(days=7), (8, 0), (12, 0))
-        start = at(day - timedelta(days=7), 10, 0)
+        # Ayer siempre está en el pasado: next_weekday(0) - 7 cae en hoy cuando hoy es lunes.
+        pasada = timezone.localdate() - timedelta(days=1)
+        add_schedule(vet, pasada, (8, 0), (12, 0))
+        start = at(pasada, 10, 0)
     else:  # sin_consultorio: hay veterinario con horario pero el único consultorio no sirve
         add_schedule(vet, day, (8, 0), (12, 0))
         room.status = RoomStatus.MAINTENANCE

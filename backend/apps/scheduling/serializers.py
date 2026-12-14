@@ -164,12 +164,19 @@ class AppointmentSerializer(serializers.ModelSerializer):
     """Cita: una solicitud pendiente (BR_16) o una cita confirmada por la recepción."""
 
     pet_name = serializers.CharField(source="pet.name", read_only=True)
+    owner_name = serializers.CharField(source="owner.get_full_name", read_only=True)
     # Puede ser None: la solicitud pendiente todavía no tiene veterinario (FR_32).
     veterinarian_name = serializers.SerializerMethodField()
+    # Puede ser None: la solicitud pendiente todavía no tiene consultorio (FR_36).
+    room_name = serializers.SerializerMethodField()
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_veterinarian_name(self, obj):
         return obj.veterinarian.get_full_name() if obj.veterinarian else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_room_name(self, obj):
+        return obj.room.room_number_name if obj.room else None
 
     class Meta:
         model = Appointment
@@ -178,9 +185,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "pet",
             "pet_name",
             "owner",
+            "owner_name",
             "veterinarian",
             "veterinarian_name",
             "room",
+            "room_name",
             "service_type",
             "scheduled_start",
             "scheduled_end",
@@ -209,10 +218,12 @@ def room_field(**kwargs):
 
 
 class AppointmentListQuerySerializer(serializers.Serializer):
-    """Filtros del listado de citas de la recepción. Un estado que no existe es un 400, no un
-    listado vacío que parezca «no hay citas»."""
+    """Filtros de los listados de citas (recepción y Mis citas). Un estado o una fecha que no
+    existen son un 400, no un listado vacío que parezca «no hay citas»."""
 
     status = serializers.ChoiceField(choices=AppointmentStatus.choices, required=False)
+    # Día de inicio en hora local de la clínica: la agenda diaria de la recepción (T27).
+    date = serializers.DateField(required=False)
 
 
 class ConfirmAppointmentSerializer(serializers.Serializer):

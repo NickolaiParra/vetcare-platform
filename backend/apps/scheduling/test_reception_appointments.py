@@ -200,6 +200,98 @@ def test_listar_rechaza_un_estado_que_no_existe(recep_client, pet):
     assert "status" in response.json()
 
 
+def test_listar_muestra_nombres_de_propietario_veterinario_y_consultorio(
+    recep_client, pet, vet, room
+):
+    # La agenda de recepción (T27) lee estos nombres directamente del listado.
+    day = next_weekday(0)
+    pendiente = make_appointment(pet, day, (10, 0))
+    confirmada = make_appointment(pet, day, (11, 0), status=AppointmentStatus.CONFIRMED,
+                                     veterinarian=vet, room=room)
+
+    body = {c["id"]: c for c in recep_client.get(APPOINTMENTS).json()["results"]}
+    assert body[str(pendiente.pk)]["owner_name"] == pet.owner.get_full_name()
+    assert body[str(pendiente.pk)]["veterinarian_name"] is None
+    assert body[str(pendiente.pk)]["room_name"] is None
+    assert body[str(confirmada.pk)]["veterinarian_name"] == vet.get_full_name()
+    assert body[str(confirmada.pk)]["room_name"] == room.room_number_name
+
+
+def test_listar_por_dia_usa_la_hora_local_de_la_clinica(recep_client, pet, vet, room):
+    # La agenda diaria (T27) pide solo las citas que empiezan ese día en hora local: no las del
+    # día anterior a las 23:30 ni las del siguiente a las 00:00, sea cual sea su estado.
+    day = next_weekday(0)
+    otra_mascota = Pet.objects.create(owner=pet.owner, species=pet.species, name="Rocky")
+    make_appointment(pet, day - timedelta(days=1), (23, 30))
+    temprano = make_appointment(pet, day, (0, 0), status=AppointmentStatus.CANCELLED)
+    pendiente = make_appointment(otra_mascota, day, (10, 0))
+    confirmada = make_appointment(pet, day, (11, 0), status=AppointmentStatus.CONFIRMED,
+                                  veterinarian=vet, room=room)
+    make_appointment(pet, day + timedelta(days=1), (0, 0))
+
+    del_dia = recep_client.get(APPOINTMENTS, {"date": day.isoformat()})
+    assert del_dia.status_code == 200
+    assert [c["id"] for c in del_dia.json()["results"]] == [
+        str(temprano.pk), str(pendiente.pk), str(confirmada.pk)
+    ]
+
+    # Se combina con el estado.
+    pendientes = recep_client.get(APPOINTMENTS, {"date": day.isoformat(), "status": "PENDING"})
+    assert [c["id"] for c in pendientes.json()["results"]] == [str(pendiente.pk)]
+
+    # Una fecha mal escrita es un 400, no un listado vacío.
+    response = recep_client.get(APPOINTMENTS, {"date": "14/12/2026"})
+    assert response.status_code == 400
+    assert "date" in response.json()
+
+
+# --- Mis citas del propietario en el portal (T27) -----------------------------------------------
+
+
+def test_el_propietario_lista_solo_sus_citas(owner_login, pet, vet, room, recep_client):
+    day = next_weekday(0)
+    mia = make_appointment(pet, day, (10, 0))
+    confirmada = make_appointment(pet, day, (11, 0), status=AppointmentStatus.CONFIRMED,
+                                     veterinarian=vet, room=room)
+    otro = accounts.register_owner(
+        email="otro@vetcare.co", password=PASSWORD, first_name="Otro", last_name="Dueño",
+        national_id="999888777", accept_terms=True,
+    )
+    otra_mascota = Pet.objects.create(
+        owner=otro.user.owner_profile, species=pet.species, name="Rocky"
+    )
+    make_appointment(otra_mascota, day, (12, 0))  # cita ajena: no debe aparecer
+
+    client = login_client(owner_login.user)
+    response = client.get(f"{APPOINTMENTS}mine/")
+    assert response.status_code == 200
+    ids = {cita["id"] for cita in response.json()["results"]}
+    assert ids == {str(mia.pk), str(confirmada.pk)}
+
+    pendientes = client.get(f"{APPOINTMENTS}mine/", {"status": "PENDING"}).json()
+    assert [cita["id"] for cita in pendientes["results"]] == [str(mia.pk)]
+
+    # El filtro por día también vale en Mis citas, sin dejar de filtrar por propietario: la cita
+    # ajena de ese día y la propia de otro día no salen.
+    make_appointment(pet, day + timedelta(days=1), (10, 0))
+    del_dia = client.get(f"{APPOINTMENTS}mine/", {"date": day.isoformat()}).json()
+    assert {cita["id"] for cita in del_dia["results"]} == {str(mia.pk), str(confirmada.pk)}
+
+    # La recepción no puede usar "mine" y sin sesión es 401.
+    assert recep_client.get(f"{APPOINTMENTS}mine/").status_code == 403
+    assert APIClient().get(f"{APPOINTMENTS}mine/").status_code == 401
+
+
+def test_mine_sin_ficha_de_propietario():
+    user = accounts.create_user(
+        email="suelto@vetcare.co", password=PASSWORD, first_name="Suelto", last_name="Sin",
+        roles=[RoleName.OWNER],
+    )
+    response = login_client(user).get(f"{APPOINTMENTS}mine/")
+    assert response.status_code == 400
+    assert response.json()["code"] == "business_rule"
+
+
 # --- Confirmar (FR_32, FR_36, BR_17) ------------------------------------------------------------
 
 

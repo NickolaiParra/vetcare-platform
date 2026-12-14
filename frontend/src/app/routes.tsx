@@ -12,10 +12,13 @@ import { PatientSearchPage } from '../features/clinical/PatientSearchPage'
 import { HospitalizationPage } from '../features/hospitalization/HospitalizationPage'
 import { InventoryPage } from '../features/inventory/InventoryPage'
 import { PurchaseReceiptPage } from '../features/inventory/PurchaseReceiptPage'
+import { AgendaPage } from '../features/scheduling/AgendaPage'
+import { MyAppointmentsPage } from '../features/scheduling/MyAppointmentsPage'
+import { RequestAppointmentPage } from '../features/scheduling/RequestAppointmentPage'
+import { SchedulesPage } from '../features/scheduling/SchedulesPage'
 import { StaffPage } from '../features/staff/StaffPage'
 import { HomePage } from '../pages/HomePage'
 import { OwnerHomePage } from '../pages/OwnerHomePage'
-import { PlaceholderPage } from '../pages/PlaceholderPage'
 
 export interface AppRoute {
   path: string
@@ -56,8 +59,10 @@ export const STAFF_ROUTES: AppRoute[] = [
     path: '/agenda',
     label: 'Agenda',
     icon: 'calendar',
-    roles: [RECEPTIONIST, VETERINARIAN],
-    element: <PlaceholderPage title="Agenda" description="Citas del día por veterinario y consultorio." />,
+    // La gestión de citas es de la recepción (FR_32–FR_36, US_RECEPTIONIST_02): la API de citas
+    // solo le permite a ella listarlas y gestionarlas, así que el veterinario no entra aquí.
+    roles: [RECEPTIONIST],
+    element: <AgendaPage />,
   },
   {
     path: '/clientes',
@@ -125,11 +130,12 @@ export const STAFF_ROUTES: AppRoute[] = [
     element: <HospitalizationPage />,
   },
   {
-    path: '/salas',
-    label: 'Consultorios',
-    icon: 'door',
-    roles: [RECEPTIONIST, ADMINISTRATOR],
-    element: <PlaceholderPage title="Consultorios" description="Consultorios y horarios de atención." />,
+    path: '/horarios',
+    label: 'Horarios',
+    icon: 'clock',
+    // Solo el administrador define horarios y ausencias (FR_37); la API también lo exige.
+    roles: [ADMINISTRATOR],
+    element: <SchedulesPage />,
   },
   {
     path: '/inventario',
@@ -162,6 +168,15 @@ export const OWNER_ROUTES: AppRoute[] = [
     label: 'Mis citas',
     icon: 'calendar',
     roles: [OWNER],
-    element: <PlaceholderPage title="Mis citas" description="Solicita y consulta las citas de tus mascotas." />,
+    element: <MyAppointmentsPage />,
+  },
+  {
+    path: '/portal/citas/nueva',
+    label: 'Solicitar cita',
+    icon: 'calendar',
+    // T27: solicitud de cita en línea (FR_30, US_OWNER_01); T43 agregará cancelar y reprogramar.
+    roles: [OWNER],
+    element: <RequestAppointmentPage />,
+    parent: '/portal/citas',
   },
 ]

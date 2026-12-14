@@ -3,6 +3,8 @@
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -289,3 +291,69 @@ def test_varios_propietarios_sin_correo(api):
         format="json",
     )
     assert response.status_code == 201
+
+
+# --- Ficha del propietario en el portal (T27, FR_30) --------------------------------------
+
+
+def test_el_propietario_ve_su_ficha_con_sus_mascotas(perro):
+    result = accounts.register_owner(
+        email="laura@correo.co",
+        password=PASSWORD,
+        first_name="Laura",
+        last_name="Gómez",
+        national_id="1020304050",
+        accept_terms=True,
+    )
+    Pet.objects.create(owner=result.user.owner_profile, species=perro, name="Firulais")
+    client = APIClient()
+    tokens = accounts.login(email="laura@correo.co", password=PASSWORD)
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.access}")
+
+    response = client.get(f"{OWNERS}me/")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == str(result.user.owner_profile.id)
+    assert body["national_id"] == "1020304050"
+    assert [pet["name"] for pet in body["pets"]] == ["Firulais"]
+
+
+def test_la_ficha_del_portal_no_consulta_una_vez_por_mascota(perro, gato):
+    result = accounts.register_owner(
+        email="laura@correo.co",
+        password=PASSWORD,
+        first_name="Laura",
+        last_name="Gómez",
+        national_id="1020304050",
+        accept_terms=True,
+    )
+    owner = result.user.owner_profile
+    Pet.objects.create(owner=owner, species=perro, name="Firulais")
+    client = APIClient()
+    tokens = accounts.login(email="laura@correo.co", password=PASSWORD)
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.access}")
+
+    with CaptureQueriesContext(connection) as una:
+        assert client.get(f"{OWNERS}me/").status_code == 200
+    Pet.objects.create(owner=owner, species=gato, name="Michi")
+    Pet.objects.create(owner=owner, species=perro, name="Rocky")
+    with CaptureQueriesContext(connection) as tres:
+        response = client.get(f"{OWNERS}me/")
+    assert len(response.json()["pets"]) == 3
+    assert len(tres) == len(una)
+
+
+def test_el_personal_no_puede_ver_la_ficha_del_portal(api):
+    # La ficha propia es solo del propietario: el personal usa la búsqueda (FR_25).
+    assert api.get(f"{OWNERS}me/").status_code == 403
+
+
+def test_sin_sesion_no_hay_ficha_en_el_portal():
+    assert APIClient().get(f"{OWNERS}me/").status_code == 401
+
+
+def test_cuenta_propietario_sin_ficha_da_404():
+    client = client_for(RoleName.OWNER)
+    response = client.get(f"{OWNERS}me/")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

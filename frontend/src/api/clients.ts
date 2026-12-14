@@ -109,6 +109,12 @@ export async function listSpecies(): Promise<Species[]> {
   return data
 }
 
+/** Ficha del propietario dueño de la cuenta del portal, con sus mascotas (FR_30, US_OWNER_01). */
+export async function getMyOwnerProfile(): Promise<Owner> {
+  const { data } = await api.get<Owner>(`${OWNERS}me/`)
+  return data
+}
+
 /** Desactiva o reactiva el acceso del propietario al portal. Su ficha y mascotas se conservan. */
 export async function setOwnerPortalAccess(ownerId: string, active: boolean): Promise<{ detail: string }> {
   const { data } = await api.post<{ detail: string }>(
