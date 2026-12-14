@@ -21,6 +21,7 @@ El servicio responde: `/api/...` (API, Swagger en `/api/docs/`), `/admin/`, `/st
 | `PORT` | `8000` |
 | `SEED_DEMO` | `1` para cargar los datos de demostración |
 | `DEMO_PASSWORD` | Opcional: contraseña de las cuentas demo. Sin ella, el seed crea una aleatoria y la imprime en el log del despliegue. Si se define después, al arrancar se aplica también a las cuentas demo que ya existían (`sync_demo_passwords`) |
+| `DEMO_ADMIN_PASSWORD` | Opcional: contraseña aparte para `admin@vetcare.local`, que puede desactivar cuentas y cambiar roles |
 
 Los correos se escriben en los logs mientras no se configure SMTP (`DJANGO_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`).
 

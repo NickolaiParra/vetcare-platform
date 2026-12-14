@@ -1,7 +1,9 @@
-"""Pone la contraseña de DEMO_PASSWORD a las cuentas de demostración que ya existen.
+"""Pone la contraseña de demostración a las cuentas demo que ya existen.
 
 seed_demo solo usa DEMO_PASSWORD al crear las cuentas; este comando sirve para cambiarla en un
-despliegue que ya tiene los datos (el Dockerfile lo corre al arrancar si la variable existe).
+despliegue que ya tiene los datos (el Dockerfile lo corre al arrancar si alguna de las variables
+existe). La cuenta del administrador puede llevar una propia, DEMO_ADMIN_PASSWORD, para que
+quien vea la demo no pueda desactivar cuentas ni cambiar roles.
 """
 
 import os
@@ -11,18 +13,22 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.accounts.models import User
 from apps.common.demo_seed import PORTAL_EMAIL, STAFF
 
+ADMIN_EMAIL = "admin@vetcare.local"
+
 
 class Command(BaseCommand):
-    help = "Asigna DEMO_PASSWORD a las cuentas de demostración existentes."
+    help = "Asigna DEMO_PASSWORD (y DEMO_ADMIN_PASSWORD al admin) a las cuentas demo existentes."
 
     def handle(self, *args, **options):
-        password = os.environ.get("DEMO_PASSWORD")
-        if not password:
-            raise CommandError("Define la variable DEMO_PASSWORD.")
+        general = os.environ.get("DEMO_PASSWORD")
+        admin = os.environ.get("DEMO_ADMIN_PASSWORD") or general
+        if not general and not admin:
+            raise CommandError("Define DEMO_PASSWORD y/o DEMO_ADMIN_PASSWORD.")
         emails = [email for email, *_ in STAFF] + [PORTAL_EMAIL]
         updated = 0
         for user in User.objects.filter(email__in=emails):
-            if not user.check_password(password):
+            password = admin if user.email == ADMIN_EMAIL else general
+            if password and not user.check_password(password):
                 user.set_password(password)
                 user.save(update_fields=["password"])
                 updated += 1
